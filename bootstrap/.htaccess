@@ -1,0 +1,9 @@
+# Código, configuración y datos de la aplicación: NUNCA se sirven por web (defensa en profundidad si el backend se sube entero a public_html).
+Options -Indexes
+<IfModule mod_authz_core.c>
+    Require all denied
+</IfModule>
+<IfModule !mod_authz_core.c>
+    Order allow,deny
+    Deny from all
+</IfModule>

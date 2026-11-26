@@ -1,0 +1,50 @@
+# Plataforma DGA - API Laravel. Requiere mod_rewrite (Hostinger lo trae activo).
+# Despliegue: en public_html/api/ solo van index.php, este .htaccess y .user.ini, más un root.local.php con la ruta de la aplicación.
+Options -Indexes -MultiViews
+DirectoryIndex index.php
+
+# public/ sí es accesible (aunque la carpeta padre lo niegue); lo sensible se vuelve a negar más abajo
+<IfModule mod_authz_core.c>
+    Require all granted
+</IfModule>
+
+# --- HTTPS obligatorio: quite el "#" de las 5 líneas siguientes cuando el certificado SSL ya esté activo. (Este .htaccess reemplaza al de
+# public_html dentro de /api, así que el redirect del sitio no siempre alcanza a la API: compruebe con  curl -I http://SU-DOMINIO/api/salud ) ---
+# <IfModule mod_rewrite.c>
+#     RewriteEngine On
+#     RewriteCond %{HTTPS} off
+#     RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [L,R=301]
+# </IfModule>
+
+<IfModule mod_rewrite.c>
+    RewriteEngine On
+    # Cabecera Authorization para PHP bajo CGI/FastCGI
+    RewriteCond %{HTTP:Authorization} .
+    RewriteRule .* - [E=HTTP_AUTHORIZATION:%{HTTP:Authorization}]
+    # Todo lo que no sea un archivo real va al front controller (sin redirigir barras finales: la API no lo usa)
+    RewriteCond %{REQUEST_FILENAME} !-f
+    RewriteRule ^ index.php [L]
+</IfModule>
+
+# Nunca servir archivos sensibles aunque alguien los copie dentro de public/
+<FilesMatch "(^\.|\.(env|ini|log|sql|md|json|bak|dist|lock|sh|yml|yaml|inc)$|^config.*\.php$|^root\.local\.php$)">
+    Require all denied
+</FilesMatch>
+# Ningún otro script ejecutable en public/ (solo index.php): si alguien copia ahí un .php, no se ejecuta
+<FilesMatch "\.(php|phtml|phar|php[0-9])$">
+    Require all denied
+</FilesMatch>
+<FilesMatch "^index\.php$">
+    Require all granted
+</FilesMatch>
+
+<IfModule mod_headers.c>
+    Header always set X-Content-Type-Options "nosniff"
+    Header always set X-Frame-Options "DENY"
+    Header always set Referrer-Policy "no-referrer"
+</IfModule>
+
+# Compresión de las respuestas JSON (la carga inicial de la app baja ~1.5 MB de JSON que comprime ~5 a 1; las fotos en línea van en base64 y comprimen poco)
+<IfModule mod_deflate.c>
+    AddOutputFilterByType DEFLATE application/json
+</IfModule>
