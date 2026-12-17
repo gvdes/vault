@@ -8,6 +8,7 @@ use App\Http\Controllers\Dga\SaludController;
 use App\Http\Controllers\Dga\StorageController;
 use App\Http\Middleware\AutenticarDga;
 use App\Http\Middleware\LimitarCuerpo;
+use App\Http\Middleware\ModuloCompras;
 use Illuminate\Support\Facades\Route;
 
 /*
@@ -27,7 +28,8 @@ Route::middleware(LimitarCuerpo::class)->prefix('auth')->group(function (): void
 });
 
 Route::middleware(AutenticarDga::class)->group(function () use ($todos): void {
-    Route::middleware(LimitarCuerpo::class)->group(function () use ($todos): void {
+    // ModuloCompras: con DGA_MODULO_COMPRAS=false responde 503 `modulo_inactivo` en las RPC y escrituras del proceso de compras (config/dga.php -> modulos).
+    Route::middleware([LimitarCuerpo::class, ModuloCompras::class])->group(function () use ($todos): void {
         Route::match($todos, 'rest/{tabla}', [RestController::class, 'atender']);
         Route::match($todos, 'rpc/{nombre}', [RpcController::class, 'ejecutar']);
     });

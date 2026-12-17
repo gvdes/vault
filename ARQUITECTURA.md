@@ -45,7 +45,7 @@ backend-laravel/
 ├── artisan · composer.json/.lock · .env.example · .htaccess (niega todo) · README.md
 ├── app/
 │   ├── Http/Controllers/Dga/     AuthController · RestController · RpcController · StorageController · SaludController · OpcionesController
-│   ├── Http/Middleware/          AutenticarDga · CabecerasSeguridad · LimitarCuerpo · PrepararPeticion
+│   ├── Http/Middleware/          AutenticarDga · CabecerasSeguridad · LimitarCuerpo · ModuloCompras (interruptor de Compras, §9.4) · PrepararPeticion
 │   ├── Exceptions/ErroresApi.php cualquier excepción → {message, code, details, hint}
 │   ├── Providers/DgaServiceProvider.php   arranca el motor (config, CORS, log, registro de guards/RPC, DB::prohibitDestructiveCommands)
 │   ├── Console/Commands/         DgaUsuario · DgaDiagnostico · DgaTriggers · DgaIntentosBorrado · DgaGenerarInstalador
@@ -64,13 +64,13 @@ backend-laravel/
 │   └── app · cache · cors · database · filesystems · logging · mail · queue · session   (de Laravel, recortados)
 ├── routes/ api.php · console.php (planificador)
 ├── database/
-│   ├── migrations/               12 clases Laravel; cada una ejecuta un archivo de database/sql/
-│   ├── sql/                      m001…m205: el SQL real (esquema, semillas, triggers)
+│   ├── migrations/               15 clases Laravel; cada una ejecuta un archivo de database/sql/
+│   ├── sql/                      m001…m205 y m103…m105: el SQL real (esquema, semillas, triggers; m103–m105 se aplican después de m205, §13)
 │   ├── install_completo.sql · install_sin_triggers.sql · install_solo_triggers.sql   (GENERADOS; instalación por phpMyAdmin)
 │   └── semilla_participantes.ejemplo.sql   plantilla SIN datos reales
 ├── public/ index.php · .htaccess · .user.ini      (única carpeta que se publica; en Hostinger va a public_html/api/)
 ├── storage/ · bootstrap/cache/                    escribibles por PHP; fuera de la web
-└── tests/                        pruebas de aceptación en Node (27 archivos, t01…t34) + harness
+└── tests/                        pruebas de aceptación en Node (31 archivos, t01…t38) + harness
 ```
 
 Rutas registradas (`php artisan route:list`; son exactamente 10):
@@ -103,7 +103,7 @@ Base `/api`. Todas las respuestas llevan `Cache-Control: no-store` (salvo los ar
 | `GET /auth/session` | valida el token; devuelve `{user, ahora}` |
 | `POST /auth/refresh` (sin cuerpo, `Authorization: Bearer`) | renueva la sesión: misma forma que el login, otro `jti` y 8 h más |
 | `POST /auth/logout` | revoca el `jti` del token (200 `{ok:true}`) |
-| `GET /salud` | `{ok:true}` si la base responde |
+| `GET /salud` | `{ok:true, modulos:{compras:bool}}` si la base responde (público; solo publica qué módulos están activos, §9.4) |
 
 - Token **JWT HS256** (`Dga\Auth\Jwt`; solo `alg=HS256`, firma comparada en tiempo constante). Claims: `iss, sub, role, jti, iat, ims, ses, exp`.
   El secreto es `DGA_JWT_SECRET` (`dga.jwt.secret`): si está vacío, tiene menos de 32 caracteres o empieza por `CAMBIAR`, el servicio **falla
@@ -228,7 +228,7 @@ ponga `DGA_CONFIAR_PROXY=true`: se toma la **última** dirección de `X-Forwarde
 - `inv_equipos.numero_serie_uq` es una columna generada (índice único «parcial»: ignora vacío y `PENDIENTE-%`); no se expone.
 - Dinero en PHP: use `Support\Dec` (enteros escalados, sin bcmath) o SQL `DECIMAL`; nunca sumar con `float` donde importe el centavo.
 - Sin `ON DELETE CASCADE`: las claves foráneas son `RESTRICT` (nada se borra en cascada; lo comprueba una prueba).
-- Tablas: 41 de la plataforma (36 de negocio de `m001`, `cmp_proveedores` de `m202`, 3 de soporte de `m002`, `auth_limite_tasa` de `m005`) + `migrations` de Laravel = **42**. (`m204` agrega solo la columna `cmp_cotizaciones.es_registro` y un parámetro en `cmp_config`; `m205` agrega dos columnas a `cmp_requisiciones`: tablas y triggers no cambian, siguen **42** y **50**.)
+- Tablas: 41 de la plataforma (36 de negocio de `m001`, `cmp_proveedores` de `m202`, 3 de soporte de `m002`, `auth_limite_tasa` de `m005`) + `migrations` de Laravel = **42**. (`m204` agrega solo la columna `cmp_cotizaciones.es_registro` y un parámetro en `cmp_config`; `m205` agrega dos columnas a `cmp_requisiciones`: tablas y triggers no cambian, siguen **42** y **50**. Tampoco las agregan `m103`, `m104` y `m105` de la Fase 1 «solo inventario»: solo columnas, claves foráneas y dos claves de `cmp_config`.)
   Tablas **no expuestas** por la API (sin política): `auth_intentos`, `auth_revocados`, `auth_limite_tasa`, `inv_intentos_borrado_log`, `cmp_emisor_claves`,
   `cmp_emisor_control`, `migrations`.
 
@@ -277,9 +277,9 @@ Guards::registrar('inv_equipos', new EquiposOperadoresGuard());              // 
 Las filas llegan en **representación de API** (bool, int, float, arreglos, fechas ISO `Z`). Todo corre dentro de la transacción: lanzar `ApiError`
 revierte todo. Para escribir otra tabla desde un guard use `Writer::insertar/actualizar` (así sus guards y la bitácora también corren).
 
-Guards registrados: Inventario → `inv_equipos` (`EquiposOperadoresGuard`, `EquiposSerieGuard`), `inv_materiales`, `inv_auditorias`, `inv_auditoria_items`.
+Guards registrados: Inventario → `inv_equipos` (`EquiposOperadoresGuard`, `EquiposSerieGuard`, `EquiposResponsableGuard`), `inv_responsivas` (`ResponsivasResponsableGuard`), `inv_ubicaciones` (`UbicacionesGuard`), `inv_cargos_perdida` (`CargosPerdidaGuard`), `cmp_participantes` (además de `ParticipantesGuard`, el candado `ParticipantesBajaGuard`; §9.5 y §9.6), `inv_materiales`, `inv_auditorias`, `inv_auditoria_items`.
 Compras → `cmp_requisiciones` (transiciones legales, rol por estado, columnas por rol, historial), `cmp_aprobaciones`, `cmp_partidas`, `cmp_cotizaciones`,
-`cmp_cotizacion_items` (`BloqueoGuard`: congeladas fuera de «recibida/en_cotización»; en `cmp_cotizaciones` el guard es `CotizacionesGuard`, que además de ese bloqueo aplica las reglas del registro de compra menor, §9.2; `RequisicionesGuard` congela la excepción de cotizaciones desde `en_autorizacion`), `cmp_tokens`, `cmp_participantes` (roles críticos y tope solo `admin`; `cuentas_por_pagar` es un rol crítico: Talento no lo asigna),
+`cmp_cotizacion_items` (`BloqueoGuard`: congeladas fuera de «recibida/en_cotización»; en `cmp_cotizaciones` el guard es `CotizacionesGuard`, que además de ese bloqueo aplica las reglas del registro de compra menor, §9.2; `RequisicionesGuard` congela la excepción de cotizaciones desde `en_autorizacion`), `cmp_tokens`, `cmp_participantes` (`ParticipantesGuard`: roles críticos y tope solo `admin`; `cuentas_por_pagar` es un rol crítico: Talento no lo asigna; **Adquisiciones solo administra a los solicitantes**, es decir, filas cuyos roles viejos y nuevos son exactamente `["solicitante"]`, §9.3),
 `profiles`, `cmp_proveedores` (`ProveedoresGuard`: formato, obligatoriedad, RFC único, baja con motivo, separación de funciones) y `cmp_dinero` (`DineroGuard`: el canal de pago sigue la forma de pago).
 
 ## 9. Reglas de Compras (dónde vive cada cosa)
@@ -297,6 +297,7 @@ Compras → `cmp_requisiciones` (transiciones legales, rol por estado, columnas 
 | Solicitar autorización: ligas de un solo uso a los elegibles + aviso informativo a Dirección si monto > `umbral_direccion` + aviso informativo a Dirección si la compra va amparada en una excepción de cotizaciones (`avisarExcepcionCotizaciones`, §9.2) | `Servicios/Autorizacion.php` |
 | Crear requisición, consultar por liga, confirmar recibido | `Servicios/Requisiciones.php` |
 | Lectura de ajustes (`cmp_config`) | `Cfg.php` |
+| Quién administra a las personas del Directorio (`cmp_participantes`): `admin`, `talento`, `capturista` y, **solo sobre solicitantes**, `adquisiciones` (§9.3) | `config/dga_politicas.php` + `Guards/ParticipantesGuard.php` |
 | Compra menor (registro sin cotización): una por requisición, excluyente con las cotizaciones normales; monto menor al umbral antes de `en_autorizacion` | `Guards/CotizacionesGuard.php`, `Reglas::problemaRegistro()` / `Reglas::requisitosEstado()` (detalle en §9.2) |
 
 Regla vigente: **decide solo Finanzas**; basta **un** aprobador cuyo tope cubra el monto; Dirección recibe un aviso informativo (sin botones) arriba de
@@ -399,7 +400,81 @@ Mensajes (contrato; el umbral se formatea con `Reglas::umbralSinCotizacionTexto(
 
 **Lo que no cambia:** la autorización (Ángel sin tope; Janeth hasta $10,000; aviso a Dirección solo arriba de $50,000), el catálogo de proveedores y su compuerta (remisión exige solo nombre comercial) y el ruteo del pago.
 
-**Pruebas.** `tests/t34-compras-tres-cotizaciones.mjs` (148 aserciones): valores de fábrica con `migrate` limpio y con `install_completo.sql`, y la migración que no pisa valores ya cambiados; 999.99 pasa con 1 cotización y 1,000.00 no (se rechaza con el mensaje de las tres cotizaciones); proveedores repetidos con distinto formato cuentan como uno; cotizaciones incompletas no cuentan; los tres tipos de excepción (con justificación corta, adjudicación directa sin «instruida por» y `CHECK` de coherencia); excepción editable solo en `recibida`/`en_cotizacion` y solo por `adquisiciones`/`admin`; la RPC pública y el correo de solicitud; el seguimiento del solicitante sin rastro; el aviso a Dirección (una vez por envío, solo roles `direccion` activos, ausente con 3 cotizaciones o bajo $1,000). `tests/t33-compras-compra-menor.mjs` (113 aserciones): valores de fábrica con `migrate` limpio y con `install_completo.sql`; el `UPDATE` de la migración no pisa un mínimo ya cambiado; 99.99 pasa y 100.00 no; IVA sumado; precio en todas las partidas; umbral tomado de `cmp_config`; exclusión mutua; `es_registro` solo para Adquisiciones y `admin`; congelado desde la autorización; la RPC pública trae `esRegistro` y la leyenda del correo usa el umbral real.
+**Pruebas.** `tests/t34-compras-tres-cotizaciones.mjs` (148 aserciones): valores de fábrica con `migrate` limpio y con `install_completo.sql`, y la migración que no pisa valores ya cambiados; 999.99 pasa con 1 cotización y 1,000.00 no (se rechaza con el mensaje de las tres cotizaciones); proveedores repetidos con distinto formato cuentan como uno; cotizaciones incompletas no cuentan; los tres tipos de excepción (con justificación corta, adjudicación directa sin «instruida por» y `CHECK` de coherencia); excepción editable solo en `recibida`/`en_cotizacion` y solo por `adquisiciones`/`admin`; la RPC pública y el correo de solicitud; el seguimiento del solicitante sin rastro; el aviso a Dirección (una vez por envío, solo roles `direccion` activos, ausente con 3 cotizaciones o bajo $1,000). `tests/t33-compras-compra-menor.mjs` (111 aserciones): valores de fábrica con `migrate` limpio y con `install_completo.sql`; el `UPDATE` de la migración no pisa un mínimo ya cambiado; 99.99 pasa y 100.00 no; IVA sumado; precio en todas las partidas; umbral tomado de `cmp_config`; exclusión mutua; `es_registro` solo para Adquisiciones y `admin`; congelado desde la autorización; la RPC pública trae `esRegistro` y la leyenda del correo usa el umbral real.
+
+### 9.3 Directorio de participantes: quién administra a quién (`cmp_participantes`, sin migración nueva)
+
+Decisión de Desarrollo Organizacional: los **líderes de área no tienen cuenta**; son fichas del Directorio (nombre, correo, área, sucursal, puesto y roles de proceso) que eligen su nombre en la liga pública `/compras/nueva` (RPC `cmp_directorio_publico`: participantes **activos** con rol `solicitante`, sin correos). Hay que distinguir dos clases de «usuarios»: (a) **participantes del Directorio**, que se administran **en la aplicación** (Directorio) con lo de abajo, y (b) **cuentas con acceso** (`profiles`), que se administran **solo con `php artisan dga:usuario`** (la API a un `admin` solo le deja editar `display_name` y `participante_id`; §7).
+
+**Matriz de permisos de `cmp_participantes`** (política en `config/dga_politicas.php` + `Guards/ParticipantesGuard.php`; la barrera es la API: el único trigger de esta tabla en MySQL es `trg_bd_cmp_participantes`, que registra un intento de borrado; el `cmp_participantes_guard` del Postgres original se portó a este guard):
+
+| Rol de la cuenta | Leer | Alta, edición y baja/reactivación de **solicitantes** (roles exactamente `["solicitante"]`) | Otros perfiles no críticos (`infraestructura`, `mantenimiento`, `talento`, `auditor`) | Roles críticos (`finanzas`, `tesoreria`, `cuentas_por_pagar`, `direccion`, `ceo`, `comprador`) y `tope_aprobacion` |
+|---|---|---|---|---|
+| `admin` | sí | sí | sí | **sí** (solo él) |
+| `talento`, `capturista` | sí | sí | sí | no (400 «Los roles de aprobación, tesorería, cuentas por pagar, dirección y compras solo los administra Dirección.» / «El tope de aprobación solo lo asigna Dirección.») |
+| `adquisiciones` | sí | **sí** (nuevo) | no (400) | no (400) |
+| `mantenimiento` (Fase 1) | sí | **sí** (y también **colaboradores**: filas con roles `[]`) | no (400 «Mantenimiento solo administra a colaboradores y solicitantes (sin otros roles de proceso); los demás perfiles los administra Dirección, Talento o Soporte.») | no (400, mismo mensaje) |
+| `finanzas`, `tesoreria`, `cuentas_por_pagar` | sí | no (403) | no (403) | no (403) |
+| `solicitante` y anónimo | no (el anónimo solo ve nombre, área y sucursal de los solicitantes activos por la RPC pública) | no | no | no |
+
+- **La política** (`insert` y `update`: `admin`, `talento`, `capturista`, `adquisiciones` y, desde la Fase 1 «solo inventario», `mantenimiento`; `select`: los ocho roles con acceso a Compras; **sin `delete`**, una baja es `activo = 0` con `motivo_baja`). Antes `adquisiciones` solo leía y `mantenimiento` tampoco escribía. El Directorio **no se apaga** con el módulo de Compras (§9.4).
+- **Mantenimiento = colaboradores.** `ParticipantesGuard::soloColaborador`: para `mantenimiento` los roles **nuevos y los viejos** de la fila deben ser `[]` o exactamente `["solicitante"]`; si no, HTTP 400 con `MSG_MANTENIMIENTO_SOLO_COLABORADORES`. Sirve para dar de alta y mantener a las personas a quienes se les asignan equipos. Mismo patrón que Adquisiciones; el front lo espeja en `canManageParticipante`, `rolesAsignables` y `canAssignRoles` (`access.js`).
+- **El guard** decide *qué filas*: para `adquisiciones`, los roles **nuevos y los viejos** de la fila deben ser exactamente `["solicitante"]` (ni otros roles, ni arreglo vacío, ni `solicitante` junto con otro); si no, **HTTP 400**: «Adquisiciones solo administra a los solicitantes (líderes de área); los demás perfiles los administra Dirección, Talento o Soporte.» Nombre, correo, área, ubicación, puesto y `activo` sí los cambia. Después aplica las reservas de siempre (roles críticos y tope solo `admin`). Los procesos sin sesión de usuario (consola, cron) no tienen restricción.
+- **Front** (`quasar-app/src/lib/access.js`): `canManageDirectorio` (entra a las acciones), `canManageParticipante(rol, persona)` (qué personas puede tocar cada rol), `rolesAsignables(rol, todos)` y `canAssignRoles`; `DirectorioTab.vue`, `ParticipanteModal.vue` e `ImportarCsvModal.vue` (`clasificarFilaCsv`, en `directorioUtils.js`). Quien no puede administrar a una persona la ve en solo lectura, con la explicación; en el CSV, la fila con otro rol no se importa y dice por qué (el resto sí).
+- **Bitácora:** cada alta, cambio y baja queda en `inv_bitacora` con quién lo hizo (nombre e id de usuario) y el antes y después.
+- **Correos de los líderes:** que exista el participante no basta para que reciba avisos: el emisor solo envía a lo que cubra `cmp_config.correo_dominios_permitidos` (una dirección exacta si lleva «@» en medio; todo un dominio con `dominio.mx` o `@dominio.mx`, **sin subdominios**: `Emisor::permitido`). Esa lista **no se edita desde la pantalla**: la edita Desarrollo por SQL o por la API como `admin` (`DEPLOY_HOSTINGER.md` §16.4).
+- **Pruebas.** `tests/t35-participantes-adquisiciones.mjs` (96 aserciones): Adquisiciones da de alta, edita (nombre, correo, área, ubicación, puesto), da de baja y reactiva a solicitantes; **no** puede tocar a quien tenga otro rol (infraestructura, mantenimiento, talento, auditor, finanzas, comprador), ni agregar o quitar roles, ni el tope; el correo duplicado sigue dando 409; los demás roles siguen igual (403/401) y `admin`, `talento` y `capturista` conservan lo que podían.
+
+### 9.4 Interruptor de módulos: Compras apagable (Fase 1 «solo inventario»)
+
+Decisión de Desarrollo Organizacional: la plataforma arranca como administrador de inventarios y Compras Indirectas queda **construido pero apagado** (Finanzas conserva su Apps Script; no hay conexión con él). No se borró nada de Compras.
+
+- **Dónde vive:** `.env` `DGA_MODULO_COMPRAS` (booleano, **por omisión `true`**: una instalación existente no cambia) → `config/dga.php`, clave `modulos.compras` (`activo`, `mensaje`, `tablas_escritura`, `rpc_prefijos`, `rpc_extra`, `rpc_permitidas`) → clase `Dga\Modulos` (reglas) y middleware `App\Http\Middleware\ModuloCompras` (compuerta central sobre `rest/*` y `rpc/*`, **antes** del controlador y sin tocar la base). **La lista de lo bloqueado vive solo en `config/dga.php`.**
+- **Con `false`:** HTTP **503**, `code: "modulo_inactivo"`, mensaje «El módulo de Compras Indirectas no está activo en esta instalación.» a (1) toda RPC cuyo nombre empiece por `cmp_` (hoy `cmp_crear_requisicion`, `cmp_formulario_publico`, `cmp_directorio_publico`, `cmp_consultar_requisicion`, `cmp_ver_para_aprobar`, `cmp_aprobar_por_token`, `cmp_confirmar_recibido`, `cmp_cambiar_estado`, `cmp_solicitar_autorizacion`; una `cmp_*` futura queda bloqueada sola) y (2) las **escrituras POST/PATCH** a las 10 tablas del proceso: `cmp_requisiciones`, `cmp_partidas`, `cmp_cotizaciones`, `cmp_cotizacion_items`, `cmp_aprobaciones`, `cmp_dinero`, `cmp_compras`, `cmp_recepciones`, `cmp_tokens`, `cmp_proveedores`. Una `cmp_*` que no existe sigue dando 404 y el `DELETE` sigue dando 405 (nada se borra).
+- **No se bloquea** (sigue igual): las **lecturas** REST, `cmp_participantes` (Directorio), `cmp_config`, `cmp_notificaciones`, el emisor de correos y las alertas (`dga:enviar-correos`, alerta de borrado a Dirección, aviso de baja con equipos no devueltos), todo `inv_*`, la autenticación y el storage. Por eso el aviso de baja y la alerta de borrado funcionan con Compras apagado.
+- **`GET /api/salud`** (público, sin sesión) devuelve `{"ok":true,"modulos":{"compras":true|false}}` y nada más (nada sensible). El front lo lee al arrancar (`quasar-app/src/lib/modulos.js`) y oculta menús, tarjetas, KPIs y alertas de Compras; las rutas `/compras*` y `/proveedores` llevan a la página «Este módulo no está activo». El servidor es la barrera; la pantalla solo evita mostrar lo que ya no sirve.
+- **Encender de nuevo:** `DGA_MODULO_COMPRAS=true` y `php artisan config:clear`; **sin migración** y sin recompilar la app (esta lee `/api/salud`). `php artisan dga:diagnostico` informa «ACTIVO» o «APAGADO» y, apagado, omite las revisiones de Finanzas y Cuentas por pagar.
+- **Costo de apagarlo:** la trazabilidad solicitud → cotización → autorización → pago → recepción no queda en la plataforma. Dirección debe hablarlo con Finanzas (Janeth) y con Dirección (Ricardo) antes de decidir.
+- **Pruebas:** `tests/t38-modulo-compras-apagado.mjs` (con el módulo apagado y encendido en dos instalaciones de prueba; el apagado se fuerza con `DGA_CONFIG_OVERRIDE`).
+
+### 9.5 Árbol de ubicaciones y responsable ligado al Directorio (migraciones `m103` y `m104`)
+
+**Árbol (`inv_ubicaciones`, `m103` + `UbicacionesGuard`).** Antes era una lista plana (`sucursal | cedis | oficina`). Ahora cada fila puede tener `padre_id` (FK a sí misma, `RESTRICT`), más `codigo`, `notas`, `orden`, `motivo_baja`, `created_at` y `updated_at`. Las 29 ubicaciones que ya existían quedan como **raíces** (`padre_id` NULL): nada se mueve ni se borra solo. El `CHECK` de `tipo` admite `sucursal`, `cedis`, `oficina` (**sitios, solo raíces**) y `piso`, `area`, `bodega`, `sala`, `anaquel`, `otro` (**solo hijos**). Reglas que aplica el servidor (mensajes en español; son contrato con el front):
+
+- raíz ⇒ tipo de sitio; hijo ⇒ tipo de hijo; `lat`/`lng` solo en raíces;
+- **profundidad máxima 6** niveles (al mover cuenta también el subárbol completo);
+- **sin ciclos**: no se puede mover una ubicación dentro de sí misma ni de sus descendientes;
+- **nombre único entre hermanos**, activos **o dados de baja**, sin distinguir mayúsculas, acentos ni espacios (`Nombres::clave`);
+- una ubicación activa no puede estar dentro de una dada de baja; reactivar solo con el padre activo (y se limpia `motivo_baja`);
+- **baja** (`activo = 0`): exige `motivo_baja` y que no queden **hijos activos**, **equipos** (estado distinto de `baja`), **material con existencia** ni **auditorías en curso** en el nodo o en su subárbol (el mensaje dice cuántos);
+- escriben `admin`, `capturista` y `mantenimiento` (`config/dga_politicas.php`); leen todos, incluido el anónimo (el formulario público de solicitudes elige sucursal). El `DELETE` da 405 con bitácora y alerta, como todo.
+- **Ruta completa:** `Domain/Inventario/RutaUbicacion::de()` arma «Sucursal › Piso 2 › Bodega». La RPC pública del QR (`verificar_equipo`, `verificar_material`) devuelve además `ubicacion_ruta` (y sigue sin costos, facturas ni proveedor); la auditoría pública muestra la ruta de su ubicación.
+- **Front:** página «Ubicaciones» (árbol con contadores, alta de hijo, edición, mover, baja y reactivación con motivo, búsqueda) y selector de ubicación con ruta completa en todos los formularios y filtros; filtrar por un nodo incluye a sus descendientes (`src/lib/inventario/ubicaciones.js`, `gestionUbicaciones.js`, `analisisUbicaciones.js`).
+
+**Responsable ligado al Directorio (`m104` + `EquiposResponsableGuard`, `ResponsivasResponsableGuard`).** `inv_equipos.responsable_id` e `inv_responsivas.responsable_id` son FK a `cmp_participantes.id` (`RESTRICT`). `usuario_asignado` (equipos) y `responsable` (responsivas) **se conservan como el nombre mostrado**: copia del nombre al asignar o devolver. Reglas: si hay `responsable_id`, la persona **existe y está activa** (se revisa al asignar o cambiar de responsable; editar las notas de un equipo cuyo responsable ya se dio de baja no se bloquea); al asignar se sincronizan `usuario_asignado` y, si viene vacío, `puesto`, con los del Directorio; `estado = 'asignado'` exige `responsable_id` **o** el texto legado (los registros anteriores con solo texto siguen válidos hasta que se vinculen: panel «Equipos sin persona vinculada»); un equipo `disponible` no tiene responsable (la devolución lo deja nulo).
+
+### 9.6 Baja de personal, cargos por pérdida y aviso (migraciones `m104` y `m105`)
+
+**Candado (`ParticipantesBajaGuard`, sobre `cmp_participantes`).** Al pasar una persona de `activo = 1` a `0`, si existen equipos con `responsable_id = <id>` y estado distinto de `baja` y `disponible` (asignados, en reparación o dañados) el servidor responde HTTP 400: «No se puede dar de baja a <nombre>: tiene N equipo(s) asignado(s) sin devolución ni cargo registrado (<lista corta>). Registra la devolución o el cargo por pérdida primero.» **Sin excepciones para ningún rol con sesión (incluido `admin`)**; los procesos sin sesión (consola, cron) están exentos. Quien no tiene equipos se da de baja como siempre. Los equipos que solo tienen el nombre como texto (legado, sin `responsable_id`) **no bloquean**: para eso existe el panel de vinculación, y la pantalla avisa cuando el nombre coincide. `php artisan dga:usuario desactivar` **solo advierte** si la cuenta está ligada a una persona con equipos pendientes.
+
+**Flujo en pantalla (Directorio → Desactivar → «Baja de personal»).** Por cada equipo de la persona, el **custodio** elige: **Devuelto** (responsiva tipo `devolucion`, el equipo pasa a `disponible` —o a `danado` si regresa dañado— en una ubicación del árbol —obligatoria—, con estado físico y foto opcional; `responsable_id` queda nulo) o **No devuelto** (baja por pérdida con cargo; el equipo pasa a `baja` con motivo «No devuelto al causar baja el responsable»). Quién ejecuta cada paso, por la política y por `access.js`: `admin`, `capturista` (equipos de TI) y `mantenimiento` (los suyos) marcan Devuelto/No devuelto (`canResolverEquipoBaja`); **`talento` es solo lectura en inventario**: no marca equipos, ve los pendientes, gestiona el estado de cobro y confirma la baja de la persona cuando todo está resuelto.
+
+**Cargos (`inv_cargos_perdida`, `m105` + `CargosPerdidaGuard`).** Columnas nuevas: `participante_id` (FK a `cmp_participantes`, NULL en los cargos anteriores), `estado_cobro` (`pendiente` por omisión; `pendiente | descontado_finiquito | pagado | condonado | recuperado`), `fecha_resolucion`, `resuelto_por`, `motivo_resolucion`. Reglas del servidor:
+
+- `valor_calculado` (depreciación) **no se edita** después de creado;
+- `valor_cobrado` lo cambian solo `admin` y `talento` (la bitácora guarda antes y después);
+- `estado_cobro` lo cambian solo `talento` y `admin`; `condonado` y `recuperado` exigen `motivo_resolucion`; el servidor fija `fecha_resolucion` y `resuelto_por` (no los manda el cliente); **volver a `pendiente` (reabrir) es solo de `admin`**; quien registra el cargo (`capturista`, `mantenimiento`) siempre lo crea `pendiente`;
+- `participante_id` debe existir, no cambia una vez puesto y, si el equipo ya tiene responsable ligado, debe ser el mismo;
+- `config/dga_politicas.php`: `insert` para `admin`, `capturista` y `mantenimiento` (estos dos solo sobre equipos de su dominio); `update` para `admin` y para `talento` limitado a las columnas `valor_cobrado`, `estado_cobro`, `fecha_resolucion`, `resuelto_por` y `motivo_resolucion`;
+- nada se borra (DELETE 405 con bitácora y alerta a Dirección).
+
+**Aviso por correo.** Al insertar el **primer cargo de una baja** (con `participante_id`), `CargosPerdidaGuard::avisar` encola **un** correo informativo `aviso_baja_equipos_no_devueltos` (`Plantillas::avisoBajaEquiposHtml`) por destinatario: los participantes **activos** con rol `talento` o `direccion` y correo (una vez por dirección aunque tengan los dos roles). Lleva nombre, puesto, equipos con serie, valor calculado y quién lo registró; **sin ligas, botones ni datos bancarios**. «La misma baja» = los cargos posteriores a la última baja de la persona; si se reactiva y vuelve a dejar equipos sin devolver, es otra baja y avisa otra vez. Pasa por `Outbox` y por la lista `correo_dominios_permitidos`. **No depende del módulo de Compras** (§9.4). Se **mantiene intacto** el aviso `alerta_seguridad` a Dirección por intentos de borrado. `php artisan dga:diagnostico` cuenta los destinatarios posibles.
+
+**Configuración (`cmp_config`, `m105`; ahora 20 claves).** `inv_responsiva_clausula`: texto de compromiso de devolución que imprime la responsiva; lo edita `admin` (pestaña «Reglas de inventario»). **Es un TEXTO PROPUESTO: validar con Legal/RH.** `inv_dias_adeudo_alerta` = 15: días tras los que una baja con adeudo sin resolver aparece como alerta en el Inicio de Talento y Dirección.
+
+**Panel y documento (front).** Directorio → «Bajas con adeudo» (por persona: equipos no devueltos, valor calculado y cobrado, estado de cobro y totales; exportable a Excel) y el documento imprimible «Relación de equipos no devueltos y valor calculado», con firmas de RH/Talento y Dirección y el pie: el descuento o cobro **debe validarlo Recursos Humanos/Legal** conforme a la ley aplicable (p. ej. Ley Federal del Trabajo, art. 110) y al convenio firmado; **no es asesoría legal**. El cálculo del valor por depreciación lo hace el front (`src/lib/inventario/depreciacion.js`); el servidor solo lo guarda y lo congela.
+
+**Pruebas.** `tests/t36-inventario-ubicaciones-arbol.mjs` (árbol), `tests/t37-inventario-responsable-baja-personal.mjs` (responsable, candado, cargos, aviso, Mantenimiento en el Directorio) y `tests/t38-modulo-compras-apagado.mjs` (interruptor).
 
 ## 10. Bitácora, «nada se borra» y tablas de solo inserción
 
@@ -424,7 +499,7 @@ Las reglas **encolan** (`Correo\Outbox::encolar`, o `Correo\Notificador::rol` pa
 petición HTTP. Un comando de consola (cron cada minuto vía `schedule:run`) envía las filas `pendiente`. Estados: `pendiente|enviando|enviado|error|simulado`.
 Los correos de tipo `autorizacion*` llevan ligas de un solo uso: no se copian a `copias_respaldo` ni los lee la API (ni `admin`). Las plantillas HTML están
 en `Correo/Plantillas.php` y los asuntos/cuerpos de cada evento en `Servicios/*.php`. Las reglas de envío (dominios permitidos, límite diario, antigüedad,
-reintentos) viven en `cmp_config`; **vacío `correo_dominios_permitidos` = el sistema no envía a nadie** (a propósito).
+reintentos) viven en `cmp_config`; **vacío `correo_dominios_permitidos` = el sistema no envía a nadie** (a propósito). La cola, el emisor y los avisos de baja con equipos no devueltos y de intento de borrado **siguen funcionando con Compras apagado** (§9.4, §9.6).
 
 **Envío** (`php artisan dga:enviar-correos`, lo corre el planificador cada minuto con `--con-intentos-borrado`):
 `Console/Commands/DgaEnviarCorreos` → `Domain/Compras/Correo/Emisor` (reglas de la cola: reclamo atómico `pendiente → enviando`, dominios permitidos, límite diario en
@@ -453,14 +528,14 @@ cubre la foto del conteo público (≤ 600,000 caracteres); una requisición con
 
 ## 13. Migraciones
 
-Laravel lleva el control en su tabla `migrations`. Hay **12 clases** en `database/migrations/` (`AAAA_MM_DD_HHMMSS_mNNN_descripcion.php`), cada una ejecuta
+Laravel lleva el control en su tabla `migrations`. Hay **15 clases** en `database/migrations/` (`AAAA_MM_DD_HHMMSS_mNNN_descripcion.php`; **Laravel las aplica por el nombre del archivo, no por el número `mNNN`**: `m103`, `m104` y `m105` llevan los números `…000013` a `…000015` y por eso corren **después de `m205`**), cada una ejecuta
 **un archivo SQL** de `database/sql/` con `Dga\Support\MigracionSql` (divisor de sentencias propio que soporta `DELIMITER`):
 
 | Archivo SQL | Qué es |
 |---|---|
 | `m001_esquema.sql` | 36 tablas de negocio, índices y restricciones |
 | `m002_auth_y_soporte.sql` | `auth_intentos`, `auth_revocados`, `inv_intentos_borrado_log` (MyISAM) |
-| `m003_semillas.sql` | 29 ubicaciones, 18 familias, 8 categorías, 118 productos, 17 claves de `cmp_config` (con `m204` pasan a 18), 1 `cmp_emisor_control` |
+| `m003_semillas.sql` | 29 ubicaciones, 18 familias, 8 categorías, 118 productos, 17 claves de `cmp_config` (con `m204` pasan a 18 y con `m105` a **20**), 1 `cmp_emisor_control` |
 | `m004_triggers.sql` | 40 triggers (nada se borra; solo inserción) — **opcional** |
 | `m005_limite_tasa.sql` | `auth_limite_tasa` |
 | `m101_inventario_auditoria_foto.sql`, `m102_texto_largo.sql` | columnas de URL/foto a `MEDIUMTEXT` |
@@ -469,9 +544,12 @@ Laravel lleva el control en su tabla `migrations`. Hay **12 clases** en `databas
 | `m203_compras_proveedores_triggers.sql` | 1 trigger (`trg_bd_cmp_proveedores`: no se borra un proveedor) — **opcional** |
 | `m204_compras_compra_menor.sql` | columna `cmp_cotizaciones.es_registro` (`ALTER`), `cotizaciones_minimas` → 1 **solo si aún vale 3** (superado por `m205`), descripciones acordes y el parámetro nuevo `umbral_sin_cotizacion` = 100 (`INSERT … ON DUPLICATE KEY`, idempotente). El `ALTER` no es re-ejecutable: lo controla la tabla `migrations` (por eso un instalador no se reimporta sobre una base ya instalada: se actualiza con `php artisan migrate`) |
 | `m205_compras_tres_cotizaciones.sql` | columnas `cmp_requisiciones.excepcion_tipo` y `excepcion_instruida_por` (`ALTER`, con `CHECK` y coherencia), `cotizaciones_minimas` 1 → 3 **solo si aún vale 1**, `umbral_cotizacion_simple` 2000 → 1000 **solo si aún vale 2000** y descripciones nuevas (sin «ejemplo por confirmar»). Los `ALTER` no son re-ejecutables; los `UPDATE` sí |
+| `m103_inv_ubicaciones_arbol.sql` | **Fase 1.** `inv_ubicaciones`: `padre_id` (FK a sí misma, sin `CASCADE`), `codigo`, `notas`, `orden`, `motivo_baja`, `created_at`/`updated_at` (las filas existentes reciben una fecha fija para que la migración sea reproducible) y el `CHECK` de `tipo` ampliado a los nueve tipos. Las 29 ubicaciones quedan como raíces. Los `ALTER` no son re-ejecutables |
+| `m104_inv_responsable_directorio.sql` | **Fase 1.** `inv_equipos.responsable_id` e `inv_responsivas.responsable_id` (FK a `cmp_participantes`, sin `CASCADE`) con sus índices. Los equipos y responsivas existentes quedan con `responsable_id` NULL (solo texto: legado). Los `ALTER` no son re-ejecutables |
+| `m105_inv_cargos_perdida_cobro.sql` | **Fase 1.** `inv_cargos_perdida`: `participante_id` (FK), `estado_cobro` (default `pendiente`, con `CHECK`), `fecha_resolucion`, `resuelto_por`, `motivo_resolucion`; y dos claves de `cmp_config` (`inv_responsiva_clausula`, `inv_dias_adeudo_alerta`; el `INSERT … ON DUPLICATE KEY` sí es re-ejecutable). Los `ALTER` no son re-ejecutables |
 
 - Los archivos `*_triggers.sql` son **opcionales**: `MigracionSql::aplicarTriggers` prueba si se pueden crear triggers; si el servidor no lo permite (error
-  1419/1227 típico de hosting compartido) lo **avisa y continúa**; esas tres migraciones (`m004`, `m201`, `m203`) **quedan registradas como aplicadas** en `migrations` (son 12 filas aunque no haya triggers),
+  1419/1227 típico de hosting compartido) lo **avisa y continúa**; esas tres migraciones (`m004`, `m201`, `m203`) **quedan registradas como aplicadas** en `migrations` (son 15 filas aunque no haya triggers),
   por eso se instalan después con `php artisan dga:triggers` (`--estado` muestra cuáles faltan), no con otro `migrate`.
   `DGA_TRIGGERS_INSTALAR=false` los omite a propósito.
 - **Sin reversa**: `down()` lanza una excepción (`MigracionSql::sinReversa`). `migrate:fresh`, `migrate:refresh`, `migrate:reset`, `migrate:rollback` y
@@ -489,8 +567,8 @@ Laravel lleva el control en su tabla `migrations`. Hay **12 clases** en `databas
 
 | Comando | Para qué |
 |---|---|
-| `dga:usuario crear\|rol\|password\|desactivar\|activar\|ligar-participante\|listar` | Alta y administración de cuentas (contraseña 10–72 caracteres: `--generar`, `--password-env=VAR`, `--password-stdin` o interactiva; nunca por argumento) |
-| `dga:diagnostico [--smtp]` | Revisa PHP, extensiones, `.env`, carpetas, base, migraciones, triggers, cuentas, rutas, planificador y SMTP (solo lectura; código de salida 1 si hay `[FALLO]`) |
+| `dga:usuario crear\|rol\|password\|desactivar\|activar\|ligar-participante\|listar` | Alta y administración de cuentas (contraseña 10–72 caracteres: `--generar`, `--password-env=VAR`, `--password-stdin` o interactiva; nunca por argumento). `desactivar` **solo advierte** (no bloquea) si la cuenta está ligada a una persona con equipos sin devolver |
+| `dga:diagnostico [--smtp]` | Revisa PHP, extensiones, `.env`, carpetas, base, migraciones, triggers, cuentas, rutas, planificador y SMTP, e informa si el módulo de Compras está ACTIVO o APAGADO y cuántos destinatarios tiene el aviso de baja con equipos no devueltos (solo lectura; código de salida 1 si hay `[FALLO]`) |
 | `dga:triggers [--estado]` | Instala/reinstala los 50 triggers (idempotente) o muestra cuáles faltan |
 | `dga:intentos-borrado` | Pasa a bitácora y avisa a Dirección los intentos detectados por los triggers |
 | `dga:generar-instalador` | Regenera `database/install_*.sql` |
@@ -499,7 +577,7 @@ Laravel lleva el control en su tabla `migrations`. Hay **12 clases** en `databas
 
 ## 15. Pruebas
 
-Pruebas de aceptación en Node, **sin dependencias**, en `tests/` (27 archivos `t01…t34`: migraciones, auth, permisos, REST, borrado, storage, RPC y guards,
+Pruebas de aceptación en Node, **sin dependencias**, en `tests/` (31 archivos `t01…t38`; la cifra de la última corrida completa está en `../LEEME_PRIMERO.md`, «Estado de las pruebas»; `t36` árbol de ubicaciones, `t37` responsable y baja de personal, `t38` interruptor de Compras: migraciones, auth, permisos, REST, borrado, storage, RPC y guards,
 límite de tasa, textos largos, Inventario, Compras —incluidos el catálogo de proveedores y el ruteo de pagos, `t29`, la compra menor, `t33`, y las tres cotizaciones por monto con su excepción y el aviso a Dirección, `t34`—, correo y seguridad). La prueba diferencial `t27` compara la RPC `cmp_ver_para_aprobar` con el Postgres original; como `esRegistro`, `umbralSinCotizacion`, `cotizacionesCompletas`, `cotizacionesRequeridas` y `umbralCotizacionSimple` **no existen en Postgres** (y `excepcionCotizaciones` pasó de texto a objeto), `t27` los quita de la respuesta antes de comparar (los verifican `t33` y `t34`). Detalle de cómo correrlas y escribir nuevas: `GUIA_PARA_DESARROLLO.md`.
 `node tests/run-all.mjs [filtro]`. El harness (`tests/lib/harness.mjs`) crea la base `dga_t_<nombre>`, corre `php artisan migrate --force`, crea un usuario por
 rol con `dga:usuario`, arranca `php -S` en un puerto libre y limpia al terminar. La configuración de cada prueba entra por variables de entorno y por

@@ -15,7 +15,21 @@ export async function correr() {
   const env = await crearEntorno('inv2_' + process.pid, { bootstrapExtra: null })
   try {
     const A = crearAmbos(env, pg)
-    const cmp = (desc, par, o) => mismaDecision(t, desc, par, o)
+    // DIFERENCIAS DELIBERADAS respecto al Postgres original (decisiones de la Fase 1 «solo inventario», m103 y m105). Para estas operaciones el Postgres
+    // de referencia sigue DENEGANDO (se comprueba) y la API PHP PERMITE a propósito; el resto de la matriz se compara igual que siempre.
+    //  - inv_ubicaciones: mantenimiento (custodio) también da de alta y edita ubicaciones del árbol (INSERT y UPDATE).
+    //  - inv_cargos_perdida: talento da seguimiento al cobro (estado_cobro, valor_cobrado…); aquí el UPDATE es una nota IGUAL a la que ya puso admin (sin
+    //    cambio de columnas), por lo que PHP lo acepta como no-op; que talento NO puede cambiar otras columnas lo prueba t37.
+    const DISENO = new Set([
+      'inv_ubicaciones INSERT por mantenimiento',
+      'inv_ubicaciones UPDATE por mantenimiento',
+      'inv_cargos_perdida UPDATE por talento',
+    ])
+    const cmp = (desc, par, o) => {
+      if (!DISENO.has(desc)) return mismaDecision(t, desc, par, o)
+      const [p, h] = par
+      return t.ok(p.res === 'denegado' && h.res === 'ok', `${desc} (diferencia deliberada de la Fase 1) [pg=${p.res} | php=${h.res}]`)
+    }
     const uidPhp = (rol) => env.sql(`SELECT id FROM profiles WHERE username = '${rol}'`)[0].id
 
     await A.sembrar(`

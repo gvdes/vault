@@ -217,7 +217,10 @@ export async function correr() {
     t.estado(await env.api('solicitante').get('cmp_config'), 403, 'solicitante no lee cmp_config')
     t.estado(await env.api('talento').get('cmp_config'), 200, 'talento sí la lee')
     t.estado(await env.api('talento').post('cmp_participantes', { id: 'p2', nombre: 'Nuevo', correo: 'nuevo@ejemplo.mx', roles: ['solicitante'] }), 201, 'talento da de alta participantes')
-    t.estado(await env.api('adquisiciones').post('cmp_participantes', { id: 'p3', nombre: 'N', correo: 'n3@ejemplo.mx' }), 403, 'adquisiciones NO')
+    // Adquisiciones ahora SÍ escribe participantes, pero solo solicitantes (ParticipantesGuard); el detalle se prueba en t35
+    t.estado(await env.api('adquisiciones').post('cmp_participantes', { id: 'p3', nombre: 'N', correo: 'n3@ejemplo.mx', roles: ['solicitante'] }), 201, 'adquisiciones da de alta a un SOLICITANTE')
+    t.estado(await env.api('adquisiciones').post('cmp_participantes', { id: 'p3b', nombre: 'N', correo: 'n3b@ejemplo.mx' }), 400, 'adquisiciones sin rol de solicitante -> 400 (solo administra solicitantes)')
+    t.estado(await env.api('tesoreria').post('cmp_participantes', { id: 'p3c', nombre: 'N', correo: 'n3c@ejemplo.mx', roles: ['solicitante'] }), 403, 'tesorería NO')
     t.estado(await env.api('talento').post('cmp_participantes', { id: 'p4', nombre: 'N', correo: 'NUEVO@ejemplo.mx' }), 409, 'correo duplicado (sin distinguir mayúsculas) -> 409')
     t.estado(await env.api('talento').post('cmp_participantes', { id: 'p5', nombre: 'N', correo: 'n5@ejemplo.mx', roles: ['rol-inventado'] }), 400, 'un rol fuera de la lista del CHECK -> 400')
     t.estado(await env.api('capturista').patch('cmp_recepciones', 'id=eq.rec-ti', { estado: 'confirmada' }), 200, 'custodio de TI (capturista) confirma recepción destino «ti»')
@@ -245,7 +248,7 @@ export async function correr() {
     t.estado(await env.anon.get('inv_ubicaciones'), 200, 'anon lee ubicaciones')
     t.estado(await env.anon.get('inv_familias'), 200, 'anon lee familias')
     t.estado(await env.anon.post('inv_ubicaciones', { id: 'x', nombre: 'x', tipo: 'oficina' }), 401, 'anon no escribe ubicaciones')
-    t.estado(await env.api('mantenimiento').patch('inv_ubicaciones', 'id=eq.' + ub, { lat: 1 }), 403, 'mantenimiento no edita ubicaciones')
+    t.estado(await env.api('mantenimiento').patch('inv_ubicaciones', 'id=eq.' + ub, { lat: 1 }), 200, 'mantenimiento SÍ edita ubicaciones (custodio del árbol, m103; antes 403)')
     t.estado(await env.api('capturista').patch('inv_ubicaciones', 'id=eq.' + ub, { lat: 19.4326, lng: -99.1332 }), 200, 'capturista sí (mapa)')
     const u = (await env.api('capturista').get('inv_ubicaciones', 'id=eq.' + ub)).json[0]
     t.ok(u.lat === 19.4326 && u.lng === -99.1332, 'lat/lng vuelven como números')

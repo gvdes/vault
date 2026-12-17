@@ -35,7 +35,8 @@ final class AuditoriaPublica
         if ($a === null) {
             return null;
         }
-        $suc = $ctx->db->valor('SELECT nombre FROM inv_ubicaciones WHERE id = ?', [$a['ubicacion_id']]);
+        // El lugar de la auditoría sale con su ruta completa del árbol («Sucursal › Piso 2 › Bodega»); para una ubicación raíz, solo su nombre.
+        $suc = RutaUbicacion::de($ctx->db, (string) $a['ubicacion_id']);
 
         $filas = $ctx->db->todos(
             'SELECT i.id, i.tipo, i.equipo_id, i.material_id, i.encontrado, i.condicion, i.cantidad_contada, i.notas, i.foto_url,

@@ -74,7 +74,7 @@ export async function correr() {
     t.ok(/proveedores distintos/.test(desc('cotizaciones_minimas')) && !/EJEMPLO/.test(desc('umbral_cotizacion_simple')), 'las descripciones de cotizaciones_minimas y umbral_cotizacion_simple son las de m205 (sin «EJEMPLO por confirmar»)')
     const col = env.sql("SELECT column_type ty, is_nullable n, column_default d FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = 'cmp_cotizaciones' AND column_name = 'es_registro'")[0]
     t.ok(col && col.ty === 'tinyint(1)' && col.n === 'NO' && col.d === '0', 'cmp_cotizaciones.es_registro TINYINT(1) NOT NULL DEFAULT 0')
-    t.igual(env.sql('SELECT COUNT(*) c FROM cmp_config')[0].c, '18', 'cmp_config: 18 claves (17 + umbral_sin_cotizacion)')
+    t.igual(env.sql('SELECT COUNT(*) c FROM cmp_config')[0].c, '20', 'cmp_config: 20 claves (17 + umbral_sin_cotizacion de m204 + inv_responsiva_clausula e inv_dias_adeudo_alerta de m105)')
 
     t.grupo('valores de fábrica tras importar install_completo.sql')
     mysql(`DROP DATABASE IF EXISTS \`${dbB}\`; CREATE DATABASE \`${dbB}\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;`)
@@ -83,7 +83,7 @@ export async function correr() {
     const valB = (clave) => mysql(`SELECT valor FROM cmp_config WHERE clave = ${sq(clave)}`, { db: dbB })[0]?.valor
     t.igual([valB('cotizaciones_minimas'), valB('umbral_sin_cotizacion'), valB('umbral_cotizacion_simple')], ['3', '100', '1000'], 'cotizaciones_minimas = 3, umbral_sin_cotizacion = 100 y umbral_cotizacion_simple = 1000')
     t.igual(mysql("SELECT column_type ty FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = 'cmp_cotizaciones' AND column_name = 'es_registro'", { db: dbB })[0]?.ty, 'tinyint(1)', 'el instalador también crea es_registro')
-    t.igual(mysql('SELECT COUNT(*) c FROM cmp_config', { db: dbB })[0].c, '18', 'y trae las 18 claves de configuración')
+    t.igual(mysql('SELECT COUNT(*) c FROM cmp_config', { db: dbB })[0].c, '20', 'y trae las 20 claves de configuración')
 
     t.grupo('la migración NO pisa un cotizaciones_minimas que Finanzas ya cambió')
     envOld = await crearEntorno('t33m', { usuarios: false, servidor: false, migrar: false })

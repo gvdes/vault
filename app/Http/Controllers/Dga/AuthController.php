@@ -40,6 +40,7 @@ final class AuthController extends Controller
         return Salida::json(200, ['user' => Auth::usuarioPublico($f ?? []), 'ahora' => Clock::iso()]);
     }
 
+    /** Renovación: exige un token válido (no se renueva uno expirado, revocado o de un usuario desactivado). */
     public function refresh(Request $request): Response
     {
         $e = $this->entrada($request);

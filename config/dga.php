@@ -45,6 +45,27 @@ return [
         'confiar_proxy' => (bool) env('DGA_CONFIAR_PROXY', false),        // true SOLO detrás de un proxy/CDN de confianza que AÑADA la IP real al final de X-Forwarded-For
     ],
 
+    // Interruptor de módulos (Fase 1 «solo inventario»). Con DGA_MODULO_COMPRAS=false el servidor rechaza con 503 (code `modulo_inactivo`)
+    // las RPC y las ESCRITURAS (POST/PATCH) del proceso de Compras Indirectas; NO bloquea Directorio (cmp_participantes), cmp_config,
+    // cmp_notificaciones/emisor/alertas, inv_*, auth ni storage. Para encenderlo después basta cambiar la variable (sin migración).
+    // Esta es la ÚNICA lista de lo que se bloquea: la aplica App\Http\Middleware\ModuloCompras con Dga\Modulos.
+    'modulos' => [
+        'compras' => [
+            'activo' => (bool) env('DGA_MODULO_COMPRAS', true),           // true por omisión: no cambia nada en instalaciones existentes
+            'mensaje' => 'El módulo de Compras Indirectas no está activo en esta instalación.',
+            // Tablas del proceso de compras cuyas ESCRITURAS (POST/PATCH por REST) se rechazan. Las lecturas siguen permitidas.
+            'tablas_escritura' => [
+                'cmp_requisiciones', 'cmp_partidas', 'cmp_cotizaciones', 'cmp_cotizacion_items', 'cmp_aprobaciones',
+                'cmp_dinero', 'cmp_compras', 'cmp_recepciones', 'cmp_tokens', 'cmp_proveedores',
+            ],
+            // RPC bloqueadas: toda función cuyo nombre empiece por uno de estos prefijos (así una RPC cmp_* futura queda bloqueada sola)...
+            'rpc_prefijos' => ['cmp_'],
+            // ...y estas, aunque no lleven el prefijo. `rpc_permitidas` exceptúa nombres concretos del prefijo (hoy ninguna).
+            'rpc_extra' => [],
+            'rpc_permitidas' => [],
+        ],
+    ],
+
     'jwt' => [
         'secret' => (string) env('DGA_JWT_SECRET', ''),                   // vacío o corto = el servicio falla cerrado (500)
         'ttl' => (int) env('DGA_JWT_TTL', 28800),                         // 8 horas
