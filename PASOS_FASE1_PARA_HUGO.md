@@ -32,7 +32,7 @@ Para volver a encender Compras después: cambiar a `true` y `php artisan config:
 Hoy el Directorio dice «Infraestructura: sin titular» y «Mantenimiento: sin titular», y no hay cuentas con rol `capturista` ni `mantenimiento`.
 
 1. En la app (Dirección → Directorio → «+ Agregar persona»), dar de alta a la persona de Soporte/Infraestructura y a la de Mantenimiento con su correo y el rol de proceso que cubren.
-2. Crear sus cuentas (`USUARIO` en minúsculas y sin espacios; `--generar` muestra una contraseña temporal una sola vez, que se entrega en persona):
+2. Qué puede y qué no puede hacer cada uno está en **`ROLES_SOPORTE_Y_MANTENIMIENTO.md`** (misma carpeta). Crear sus cuentas (`USUARIO` en minúsculas y sin espacios; `--generar` muestra una contraseña temporal una sola vez, que se entrega en persona):
 
 ```bash
 php artisan dga:usuario crear USUARIO_SOPORTE --nombre="Nombre Apellido" --rol=capturista --generar
