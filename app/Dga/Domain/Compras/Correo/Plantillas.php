@@ -59,7 +59,7 @@ final class Plantillas
     }
 
     /** cmp_html: plantilla HTML sobria (misma apariencia que src/lib/compras/outbox.js). */
-    public static function html(string $titulo, ?string $cuerpo, ?string $boton = null, ?string $url = null, ?string $boton2 = null, ?string $url2 = null): string
+    public static function html(string $titulo, ?string $cuerpo, ?string $boton = null, ?string $url = null, ?string $boton2 = null, ?string $url2 = null, string $marca = 'GRUPO VIZCARRA · COMPRAS INDIRECTAS'): string
     {
         $btn = '';
         if ($boton !== null && $url !== null) {
@@ -73,7 +73,7 @@ final class Plantillas
         }
         return '<div style="font-family:Segoe UI,Arial,sans-serif;background:#f4f6fa;padding:24px">'
             . '<table role="presentation" width="100%" style="max-width:560px;margin:0 auto;background:#ffffff;border:1px solid #dfe5ee;border-radius:10px;overflow:hidden">'
-            . '<tr><td style="background:#1f5fae;color:#ffffff;padding:14px 20px;font-size:13px;font-weight:700;letter-spacing:.04em">GRUPO VIZCARRA · COMPRAS INDIRECTAS</td></tr>'
+            . '<tr><td style="background:#1f5fae;color:#ffffff;padding:14px 20px;font-size:13px;font-weight:700;letter-spacing:.04em">' . self::esc($marca) . '</td></tr>'
             . '<tr><td style="padding:22px 20px;color:#1f2937;font-size:14px;line-height:1.55">'
             . '<h2 style="margin:0 0 12px;font-size:17px;color:#111827">' . self::esc($titulo) . '</h2>'
             . ($cuerpo ?? '')
@@ -172,5 +172,37 @@ final class Plantillas
         }
         return '<p style="margin:8px 0;padding:6px 10px;background:#fff7e6;border:1px solid #f0c36d;border-radius:6px;font-size:13px;color:#5f4300"><b>Compra menor (menos de '
             . self::esc(Reglas::umbralSinCotizacionTexto($db)) . '): sin cotización, solo registro</b></p>';
+    }
+
+    /**
+     * Cuerpo del aviso informativo de baja de personal con equipos no devueltos (inventario; tipo de correo `aviso_baja_equipos_no_devueltos`).
+     * Sin ligas ni botones y sin datos bancarios: nombre y puesto de la persona, equipos (con serie), valor calculado, total y quién lo registró.
+     * @param list<array{equipo:string,serie:string,valor:string}> $equipos valor ya formateado («1,234.50»)
+     */
+    public static function avisoBajaEquiposHtml(string $destinatario, string $persona, string $puesto, array $equipos, string $total, string $registro): string
+    {
+        $filas = '';
+        foreach ($equipos as $e) {
+            $filas .= '<tr><td style="padding:4px 10px 4px 0;border-bottom:1px solid #eef0f4">' . self::esc($e['equipo']) . '</td>'
+                . '<td style="padding:4px 10px 4px 0;border-bottom:1px solid #eef0f4">' . self::esc($e['serie']) . '</td>'
+                . '<td align="right" style="padding:4px 0;border-bottom:1px solid #eef0f4;white-space:nowrap">$' . self::esc($e['valor']) . '</td></tr>';
+        }
+        return self::html(
+            'Baja de personal con equipo(s) no devuelto(s)',
+            '<p>Hola ' . self::esc($destinatario) . ',</p>'
+            . '<p><b>Para tu conocimiento:</b> se registró que <b>' . self::esc($persona) . '</b>' . ($puesto !== '' ? ' (' . self::esc($puesto) . ')' : '')
+            . ' no devolvió el/los equipo(s) siguiente(s) al causar baja. El sistema calculó el valor para el descuento o cobro correspondiente.</p>'
+            . '<table role="presentation" width="100%" style="border-collapse:collapse;font-size:13px;margin:8px 0">'
+            . '<tr style="color:#6b7280;text-align:left"><th style="padding:4px 10px 4px 0">Equipo</th><th style="padding:4px 10px 4px 0">Serie</th><th align="right" style="padding:4px 0">Valor calculado</th></tr>'
+            . $filas
+            . '<tr><td colspan="2" style="padding:6px 10px 0 0"><b>Total calculado</b></td><td align="right" style="padding:6px 0 0"><b>$' . self::esc($total) . ' MXN</b></td></tr></table>'
+            . '<p style="margin:8px 0;color:#374151">Registrado por: <b>' . self::esc($registro) . '</b>.</p>'
+            . '<p style="margin:8px 0;font-size:12px;color:#6b7280">El descuento o cobro debe validarlo Recursos Humanos/Legal conforme a la ley aplicable y al convenio firmado por el trabajador. Consulta el detalle en la plataforma (Bajas con adeudo).</p>',
+            null,
+            null,
+            null,
+            null,
+            'GRUPO VIZCARRA · INVENTARIOS'
+        );
     }
 }

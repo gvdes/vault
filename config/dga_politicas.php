@@ -52,10 +52,13 @@ return [
     'roles' => ['admin', 'capturista', 'mantenimiento', 'adquisiciones', 'finanzas', 'tesoreria', 'cuentas_por_pagar', 'talento', 'solicitante'],
     'tablas' => [
         // ------------------------------------------------------------------ catálogos de inventario
+        // Árbol de ubicaciones (m103): los custodios (admin, capturista = TI, mantenimiento) dan de alta, editan, mueven, dan de baja y reactivan.
+        // Las reglas (raíz/hijo por tipo, profundidad 6, sin ciclos, hermanos únicos, baja con motivo y vacía, lat/lng solo en sitios) las aplica
+        // Domain/Inventario/UbicacionesGuard. Lee cualquiera (también sin sesión: el formulario público de solicitudes elige sucursal).
         'inv_ubicaciones' => [
             'select' => [['roles' => ['anon', '*']]],
-            'insert' => [['roles' => ['admin', 'capturista']]],
-            'update' => [['roles' => ['admin', 'capturista']]],
+            'insert' => [['roles' => ['admin', 'capturista', 'mantenimiento']]],
+            'update' => [['roles' => ['admin', 'capturista', 'mantenimiento']]],
         ],
         'inv_familias' => [
             'select' => [['roles' => ['anon', '*']]],
@@ -89,7 +92,12 @@ return [
                 ['roles' => ['admin']],
                 ['roles' => ['capturista', 'mantenimiento'], 'donde' => [['nulo_o_area_equipo', 'equipo_id']]],
             ],
-            'update' => [['roles' => ['admin']]],
+            // Talento da seguimiento al cobro de las bajas con adeudo: solo el estado del cobro, su resolución y el valor cobrado (y valor_calculado
+            // nunca se edita: lo impone Domain/Inventario/CargosPerdidaGuard, igual que quién puede cambiar cada columna).
+            'update' => [
+                ['roles' => ['admin']],
+                ['roles' => ['talento'], 'columnas' => ['valor_cobrado', 'estado_cobro', 'fecha_resolucion', 'resuelto_por', 'motivo_resolucion']],
+            ],
         ],
 
         // ------------------------------------------------------------------ inventario de Mantenimiento (por cantidad)
@@ -148,7 +156,11 @@ return [
         'cmp_categorias' => $simple($TODOS_CMP, $ADMIN_ADQ, $ADMIN_ADQ),
         'cmp_catalogo' => $simple($TODOS_CMP, $ADMIN_ADQ, $ADMIN_ADQ),
         'cmp_config' => $simple($TODOS_CMP, $ADMIN, $ADMIN),
-        'cmp_participantes' => $simple($TODOS_CMP, ['admin', 'talento', 'capturista'], ['admin', 'talento', 'capturista']),   // Trigger (B2): cmp_participantes_guard
+        // Adquisiciones (Hugo, Rubén y Mauricio) da de alta, cambia de sucursal y da de baja SOLO a los solicitantes (líderes de área): lo impone
+        // ParticipantesGuard (roles viejos y nuevos exactamente ['solicitante']). Mantenimiento (Fase 1 «solo inventario») administra a los
+        // COLABORADORES (roles [] o ['solicitante']) para asignarles equipos: lo impone el mismo guard. Quién LEE no cambia. La baja de una persona
+        // con equipos sin devolver la bloquea Domain/Inventario/ParticipantesBajaGuard.
+        'cmp_participantes' => $simple($TODOS_CMP, ['admin', 'talento', 'capturista', 'adquisiciones', 'mantenimiento'], ['admin', 'talento', 'capturista', 'adquisiciones', 'mantenimiento']),   // Trigger (B2): cmp_participantes_guard
         'cmp_requisiciones' => $simple($CMP_LECT_PARTIDAS, $OPERADORES, $CMP_LECT_PARTIDAS),   // Triggers (B2): antes_update / despues_insert
         'cmp_partidas' => $simple($CMP_LECT_PARTIDAS, $OPERADORES, $ADMIN_ADQ),                // Trigger (B2): cmp_partidas_bloqueo
         'cmp_cotizaciones' => $simple(['admin', 'adquisiciones', 'finanzas'], $ADMIN_ADQ, $ADMIN_ADQ),             // Trigger (B2): cmp_cotizaciones_bloqueo

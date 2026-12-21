@@ -6,7 +6,9 @@ import { spawnSync } from 'node:child_process'
 import { crearEntorno, RAIZ, mysql, MYSQL, MY } from './lib/harness.mjs'
 import { Pruebas } from './lib/t.mjs'
 
-const MIGRACIONES = ['m001_esquema', 'm002_auth_y_soporte', 'm003_semillas', 'm004_triggers', 'm005_limite_tasa', 'm101_inventario_auditoria_foto', 'm102_texto_largo', 'm201_compras_triggers', 'm202_compras_proveedores', 'm203_compras_proveedores_triggers', 'm204_compras_compra_menor', 'm205_compras_tres_cotizaciones']
+const MIGRACIONES = ['m001_esquema', 'm002_auth_y_soporte', 'm003_semillas', 'm004_triggers', 'm005_limite_tasa', 'm101_inventario_auditoria_foto', 'm102_texto_largo', 'm201_compras_triggers', 'm202_compras_proveedores', 'm203_compras_proveedores_triggers', 'm204_compras_compra_menor', 'm205_compras_tres_cotizaciones',
+  // Fase 1 «solo inventario»: árbol de ubicaciones, responsable ligado al Directorio y cargos por pérdida con estado de cobro (los archivos se ordenan por fecha: van después de m205)
+  'm103_inv_ubicaciones_arbol', 'm104_inv_responsable_directorio', 'm105_inv_cargos_perdida_cobro']
 const NOMBRES_LARAVEL = MIGRACIONES.map((m, i) => `2026_10_01_${String(i + 1).padStart(6, '0')}_${m}`)
 /** Nombres de las migraciones que `migrate` reporta como hechas, en orden. */
 const aplicadasEnSalida = (out) => [...out.matchAll(/(\d{4}_\d{2}_\d{2}_\d{6}_m\d{3}_[a-z0-9_]+)\s+\.+\s+\S+\s+DONE/g)].map((m) => m[1])
@@ -37,9 +39,9 @@ export async function correr() {
     const r1 = env.migrar()
     t.ok(r1.status === 0, 'artisan migrate termina con código 0')
     t.ok(/m001_esquema\s+\.+\s+\S+\s+DONE/.test(r1.out) && /m004_triggers\s+\.+\s+\S+\s+DONE/.test(r1.out), 'aplica m001..m004 en orden')
-    t.igual(aplicadasEnSalida(r1.out), NOMBRES_LARAVEL, 'las 12 migraciones se aplican en orden (fase A, m1xx, m2xx)')
+    t.igual(aplicadasEnSalida(r1.out), NOMBRES_LARAVEL, 'las 15 migraciones se aplican en orden (fase A, m1xx, m2xx y, al final, m103, m104 y m105 de la Fase 1 solo inventario)')
     const reg = env.sql('SELECT migration, batch FROM migrations ORDER BY id')
-    t.igual(reg.map((r) => r.migration), NOMBRES_LARAVEL, 'registro en `migrations` (tabla de control de Laravel): las 12 (fase A m001..m005 + m101, m102, m201, m202, m203, m204, m205)')
+    t.igual(reg.map((r) => r.migration), NOMBRES_LARAVEL, 'registro en `migrations` (tabla de control de Laravel): las 15 (fase A m001..m005 + m101, m102, m201, m202, m203, m204, m205 + m103, m104, m105)')
     t.ok(reg.every((r) => r.batch === '1'), 'todas en el lote (batch) 1')
 
     const tablas = env.sql("SELECT table_name n, engine e, table_collation c FROM information_schema.tables WHERE table_schema = DATABASE() AND table_type = 'BASE TABLE'")
@@ -65,7 +67,7 @@ export async function correr() {
 
     // Semillas portadas
     const n = (tabla) => env.sql(`SELECT COUNT(*) c FROM ${tabla}`)[0].c
-    t.igual([n('inv_ubicaciones'), n('inv_familias'), n('cmp_categorias'), n('cmp_catalogo'), n('cmp_config'), n('cmp_emisor_control')], ['29', '18', '8', '118', '18', '1'], 'semillas: 29 ubicaciones, 18 familias, 8 categorías, 118 productos, 18 claves de config (17 + umbral_sin_cotizacion de m204; m205 no agrega claves), 1 control de emisor')
+    t.igual([n('inv_ubicaciones'), n('inv_familias'), n('cmp_categorias'), n('cmp_catalogo'), n('cmp_config'), n('cmp_emisor_control')], ['29', '18', '8', '118', '20', '1'], 'semillas: 29 ubicaciones, 18 familias, 8 categorías, 118 productos, 20 claves de config (17 + umbral_sin_cotizacion de m204 + inv_responsiva_clausula e inv_dias_adeudo_alerta de m105; m205 no agrega claves), 1 control de emisor')
     t.igual(n('inv_bitacora'), '0', 'la bitácora empieza vacía (sin filas de sembrado)')
     t.igual(env.sql("SELECT valor FROM cmp_config WHERE clave = 'umbral_cotizacion_simple'")[0].valor, '1000', 'cmp_config conserva el valor JSON numérico (1000 tras m205; la semilla de m003 era 2000)')
 
@@ -73,7 +75,7 @@ export async function correr() {
     t.grupo('idempotencia')
     const r2 = env.migrar()
     t.ok(r2.status === 0 && /Nothing to migrate/.test(r2.out), 'segunda corrida: «Nothing to migrate»')
-    t.igual(env.sql('SELECT COUNT(*) c FROM migrations')[0].c, '12', 'el registro sigue en 12 filas (nada se duplica)')
+    t.igual(env.sql('SELECT COUNT(*) c FROM migrations')[0].c, '15', 'el registro sigue en 15 filas (nada se duplica)')
     const dry2 = env.migrar(['--dry-run'])
     t.ok(dry2.status === 0 && /Nothing to migrate/.test(dry2.out) && !/CREATE TABLE/.test(dry2.out), '--pretend con todo aplicado no lista nada pendiente')
     t.igual(n('cmp_catalogo'), '118', 'las semillas no se duplican')
@@ -122,7 +124,7 @@ export async function correr() {
   try {
     const r = env2.migrar(['--sin-triggers'])
     t.ok(r.status === 0 && /omitida\s+m004_triggers\.sql/.test(r.out) && /omitida\s+m201_compras_triggers\.sql/.test(r.out) && /omitida\s+m203_compras_proveedores_triggers\.sql/.test(r.out), 'con DGA_TRIGGERS_INSTALAR=false omite m004, m201 Y m203 y termina bien')
-    t.ok(env2.sql('SELECT COUNT(*) c FROM migrations')[0].c === '12' && /m102_texto_largo\s+\.+\s+\S+\s+DONE/.test(r.out) && /m005_limite_tasa\s+\.+\s+\S+\s+DONE/.test(r.out), 'las migraciones que no son de triggers (m005, m101, m102) sí se aplican; las 12 quedan registradas')
+    t.ok(env2.sql('SELECT COUNT(*) c FROM migrations')[0].c === '15' && /m102_texto_largo\s+\.+\s+\S+\s+DONE/.test(r.out) && /m005_limite_tasa\s+\.+\s+\S+\s+DONE/.test(r.out) && /m105_inv_cargos_perdida_cobro\s+\.+\s+\S+\s+DONE/.test(r.out), 'las migraciones que no son de triggers (m005, m101, m102, m103..m105) sí se aplican; las 15 quedan registradas')
     t.igual(env2.sql('SELECT COUNT(*) c FROM information_schema.triggers WHERE trigger_schema = DATABASE()')[0].c, '0', 'no se crea ningún trigger')
     t.igual(env2.sql('SELECT COUNT(*) c FROM cmp_catalogo')[0].c, '118', 'el resto (esquema y semillas) sí se aplicó')
     const e0 = env2.artisan(['dga:triggers', '--estado'])
@@ -153,7 +155,7 @@ export async function correr() {
     t.ok(r.status === 0, 'sin permiso para triggers `migrate` NO falla (código 0)')
     t.ok(/NO permite crear triggers/.test(r.out) && /1419/.test(r.out), 'avisa claramente que el servidor no permite triggers y por qué')
     t.ok(/php artisan dga:triggers/.test(r.out) && /Para instalarlos después/.test(r.out), 'indica cómo instalarlos después')
-    t.ok(env3.sql('SELECT COUNT(*) c FROM migrations')[0].c === '12' && /m102_texto_largo\s+\.+\s+\S+\s+DONE/.test(r.out), 'omite los triggers y sigue aplicando lo que no los necesita (m102)')
+    t.ok(env3.sql('SELECT COUNT(*) c FROM migrations')[0].c === '15' && /m102_texto_largo\s+\.+\s+\S+\s+DONE/.test(r.out), 'omite los triggers y sigue aplicando lo que no los necesita (m102)')
     t.igual(env3.sql('SELECT COUNT(*) c FROM cmp_catalogo')[0].c, '118', 'esquema y semillas quedan aplicados')
     t.igual(env3.sql('SELECT COUNT(*) c FROM information_schema.triggers WHERE trigger_schema = DATABASE()')[0].c, '0', 'no hay triggers (la API sigue siendo la barrera)')
     const rt = env3.artisan(['dga:triggers'], { env: { DGA_TEST_SIN_TRIGGERS: '1' } })
@@ -173,7 +175,7 @@ export async function correr() {
     const salidaA = path.join(env4.tmp, 'inst-a')
     const salidaB = path.join(env4.tmp, 'inst-b')
     const g1 = env4.artisan(['dga:generar-instalador', `--salida=${salidaA}`])
-    t.ok(g1.status === 0 && /install_completo\.sql/.test(g1.out) && /9 migraciones en la PARTE A, 3 en la PARTE B/.test(g1.out), 'dga:generar-instalador genera los tres archivos (9 migraciones en la PARTE A, 3 en la PARTE B)')
+    t.ok(g1.status === 0 && /install_completo\.sql/.test(g1.out) && /12 migraciones en la PARTE A, 3 en la PARTE B/.test(g1.out), 'dga:generar-instalador genera los tres archivos (12 migraciones en la PARTE A, 3 en la PARTE B)')
     const g2 = env4.artisan(['dga:generar-instalador', `--salida=${salidaB}`])
     t.ok(g2.status === 0 && ['install_completo.sql', 'install_sin_triggers.sql', 'install_solo_triggers.sql'].every((f) => fs.readFileSync(path.join(salidaA, f), 'utf8') === fs.readFileSync(path.join(salidaB, f), 'utf8')), 'es determinista: dos corridas producen archivos idénticos byte a byte')
     const comp = fs.readFileSync(path.join(salidaA, 'install_completo.sql'), 'utf8')
@@ -230,7 +232,7 @@ export async function correr() {
     const ctl = (db) => JSON.stringify(mysql("SELECT column_name c, ordinal_position o, column_type ty, is_nullable n, column_default d, extra e, collation_name co FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = 'migrations' ORDER BY 2", { db }))
       + JSON.stringify(mysql("SELECT engine e, table_collation c FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = 'migrations'", { db }))
     t.ok(ctl(env4.db) === ctl(dbB), 'la tabla `migrations` creada por el instalador es idéntica a la que crea Laravel (columnas, motor, collation)')
-    t.igual(mysql('SELECT migration m, batch b FROM migrations ORDER BY migration', { db: dbB }).map((r) => `${r.m}:${r.b}`), NOMBRES_LARAVEL.map((m) => `${m}:1`), 'el instalador registra las 12 migraciones con batch 1')
+    t.igual(mysql('SELECT migration m, batch b FROM migrations ORDER BY migration', { db: dbB }).map((r) => `${r.m}:${r.b}`), NOMBRES_LARAVEL.map((m) => `${m}:1`), 'el instalador registra las 15 migraciones con batch 1')
     // y artisan migrate sobre la base B ya no encuentra nada pendiente
     const sobreB = (args) => env4.artisan(args, { env: { DB_DATABASE: dbB, DGA_CONFIG_OVERRIDE: path.join(env4.tmp, 'cfg-b.php') } })
     fs.writeFileSync(path.join(env4.tmp, 'cfg-b.php'), `<?php\nreturn ['db' => ['host' => ${JSON.stringify(env4.cfg.db.host)}, 'port' => ${env4.cfg.db.port}, 'name' => '${dbB}', 'user' => ${JSON.stringify(env4.cfg.db.user)}, 'pass' => ${JSON.stringify(env4.cfg.db.pass)}]];\n`)
@@ -252,12 +254,12 @@ export async function correr() {
     t.ok(impSolo.status === 0 && mysql('SELECT COUNT(*) c FROM information_schema.triggers WHERE trigger_schema = DATABASE()', { db: dbB })[0].c === '50', 'install_solo_triggers.sql instala los 50 triggers sobre una base sin triggers')
     const mSolo = sobreB(['migrate', '--force'])
     t.ok(mSolo.status === 0 && /Nothing to migrate/.test(mSolo.out), 'y después artisan migrate no encuentra nada pendiente')
-    t.igual(mysql('SELECT COUNT(*) c FROM migrations', { db: dbB })[0].c, '12', 'sin filas duplicadas en `migrations` (12)')
+    t.igual(mysql('SELECT COUNT(*) c FROM migrations', { db: dbB })[0].c, '15', 'sin filas duplicadas en `migrations` (15)')
     // importar dos veces el instalador completo no duplica el registro (INSERT ... WHERE NOT EXISTS)
     mysql(`DROP DATABASE IF EXISTS \`${dbB}\`; CREATE DATABASE \`${dbB}\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;`)
     mysql(comp, { db: dbB })
     const dos = mysql(comp, { db: dbB, ignorarError: true })
-    t.igual(mysql('SELECT COUNT(*) c FROM migrations', { db: dbB })[0].c, '12', 'volver a importar install_completo.sql no duplica el registro de migraciones' + (dos.status === 0 ? '' : ' (la reimportación avisa de errores por semillas duplicadas, como siempre)'))
+    t.igual(mysql('SELECT COUNT(*) c FROM migrations', { db: dbB })[0].c, '15', 'volver a importar install_completo.sql no duplica el registro de migraciones' + (dos.status === 0 ? '' : ' (la reimportación avisa de errores por semillas duplicadas, como siempre)'))
   } finally {
     try { mysql(`DROP DATABASE IF EXISTS \`${dbB}\``) } catch { /* ya no está */ }
     await env4.detener()

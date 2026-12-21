@@ -10,6 +10,7 @@ para hacer cambios después, `GUIA_PARA_DESARROLLO.md`.
   use en la consola (ver el paso 1). Cámbielos en cada comando.
 - Los menús de hPanel cambian de nombre de vez en cuando; si algo no se llama igual, busque el equivalente.
 - **Nunca** use `php artisan migrate:fresh`, `migrate:refresh`, `migrate:reset`, `migrate:rollback` ni `db:wipe`: están **bloqueados a propósito** (nada se borra).
+- **Fase 1 «solo inventario»:** la plataforma arranca con el módulo de Compras **apagado** (`DGA_MODULO_COMPRAS=false`, §5.3). Instalación nueva: siga esta guía; el `.env.example` ya trae `DGA_MODULO_COMPRAS=false`, así que un `.env` copiado de él arranca en solo inventario (verifique que la línea siga en `false`). **Instalación que ya existe: vaya al §16.5** (3 migraciones nuevas, receta de variables y cómo volver a encender Compras). Se mencionan las pruebas de Compras en esta guía porque el módulo sigue construido; con el interruptor apagado se omiten.
 
 ---
 
@@ -188,6 +189,7 @@ Debe ser una cadena **aleatoria de 64 caracteres o más**. Si es corta (< 32), e
 | `DGA_SCHEMA_CACHE_TTL` | `600` (segundos que se guarda la estructura de la base; `0` = sin caché). |
 | `DGA_BITACORA_EN_PHP` | `true` (déjelo así: la bitácora la escribe PHP). |
 | `DGA_TRIGGERS_INSTALAR` | `true`. `false` hace que `migrate` omita los triggers a propósito (se instalan después con `dga:triggers`). |
+| `DGA_MODULO_COMPRAS` | **Interruptor del módulo de Compras Indirectas** (Fase 1 «solo inventario»). `true` = encendido (valor por omisión: no cambia nada en una instalación existente); **`false` = apagado**: el servidor responde 503 `modulo_inactivo` a las RPC `cmp_*` y a las escrituras de Compras, y la app oculta Compras. Para la Fase 1 déjelo en `false` (el `.env.example` ya lo trae así; si la línea falta en el `.env`, el código usa `true`). Tras cambiarlo: `php artisan config:clear`. Detalle y cómo volver a encenderlo: §16.5. |
 | `MAIL_*`, `DGA_SMTP_*` | Correo saliente: ver 5.4. |
 | `DGA_TEST_PERMITIR_RELOJ`, `DGA_RPC_EJEMPLOS`, `DGA_BOOTSTRAP_EXTRA` | **`false`, `false`, vacío.** Son ganchos de pruebas: en producción permitirían adelantar el reloj. |
 
@@ -218,9 +220,9 @@ MAIL_FROM_NAME="Compras Grupo Vizcarra"
 - Si el dominio usa los DNS de Hostinger, **SPF y DKIM** se publican solos; si no, publíquelos en su proveedor de DNS junto con **DMARC**, o los correos caerán en spam. Los límites de envío del plan (correos por hora/día) los fija Hostinger: el ajuste `correo_limite_diario` de la base (400 de fábrica) debe ser menor.
 
 ### 5.5 Ajustes que viven en la base (`cmp_config`)
-Se cambian **después** de instalar la base (paso 8), con la semilla de participantes o desde la aplicación (*Directorio → Reglas*):
+Se cambian **después** de instalar la base (paso 8), con la semilla de participantes o desde la aplicación (*Directorio → Reglas*, solo las reglas de Compras). **Excepción: `correo_dominios_permitidos` no aparece en la pantalla**: se edita por SQL o por la API como `admin` (§16.4).
 - `url_base`: `"https://DOMINIO"` (sin `/` final; **vacía deja rotas las ligas de los correos**).
-- `correo_dominios_permitidos`: `["empresa.mx"]`. **Vacía = el sistema no envía correo a nadie** (a propósito).
+- `correo_dominios_permitidos`: `["empresa.mx"]`. **Vacía = el sistema no envía correo a nadie** (a propósito). Cada entrada es una **dirección exacta** (si lleva «@» en medio) o **todo un dominio** (`empresa.mx` o `@empresa.mx`, sin subdominios). **Un líder de área cuyo correo no esté cubierto queda registrado pero no recibe avisos.** Cómo editarla conservando lo que ya tiene: §16.4.
 - `correo_remitente_nombre`, `correo_responder_a`, `copias_respaldo`, `correo_limite_diario`, `umbral_direccion` (50,000), etc.
 - **Reglas de cotización** (decididas por Desarrollo Organizacional; vienen ya con su valor de fábrica, no hay que tocarlas al instalar): `umbral_sin_cotizacion` = **100** (una compra **menor** a $100 no requiere cotización, solo el registro del proveedor y el precio; sigue requiriendo la autorización de Finanzas), `umbral_cotizacion_simple` = **1000** (compras **menores a** $1,000: basta 1 cotización) y `cotizaciones_minimas` = **3** (desde $1,000, incluido, se exigen 3 cotizaciones completas de 3 proveedores distintos, salvo excepción documentada: producto o servicio especializado, adjudicación directa de CEO/DGA o urgencia, con justificación; con excepción basta 1). **El servidor las hace cumplir** al enviar a autorización, no solo la pantalla. Se editan en la app (*Directorio → Reglas*, solo `admin`) para que quede en la bitácora. Hay **18** claves en total.
 
@@ -251,7 +253,7 @@ ssh -p PUERTO USUARIO@HOST
 cd ~/dga-backend
 PHP -v                                   # debe decir 8.3; si no, use la ruta completa (paso 1)
 PHP artisan migrate --pretend            # opcional: muestra las sentencias SQL sin ejecutar nada
-PHP artisan migrate --force              # crea las tablas, semillas y triggers (12 migraciones)
+PHP artisan migrate --force              # crea las tablas, semillas y triggers (15 migraciones)
 PHP artisan dga:diagnostico              # revisa todo
 PHP artisan dga:usuario crear admin --nombre="Administrador" --rol=admin --generar
 ```
@@ -268,7 +270,7 @@ PHP artisan dga:usuario crear admin --nombre="Administrador" --rol=admin --gener
 - [ ] Debe terminar con «La importación se ha finalizado correctamente» y **sin errores**. Quedan **42 tablas** (41 de la plataforma + `migrations`) y, si el hosting lo permite, **50 triggers**.
 
 El archivo tiene dos partes marcadas:
-- **PARTE A** (`INICIO PARTE A` … `FIN PARTE A`): esquema y semillas (9 migraciones: `m001`, `m002`, `m003`, `m005`, `m101`, `m102`, `m202`, `m204`, `m205`). **Obligatoria.**
+- **PARTE A** (`INICIO PARTE A` … `FIN PARTE A`): esquema y semillas (12 migraciones: `m001`, `m002`, `m003`, `m005`, `m101`, `m102`, `m202`, `m204`, `m205`, `m103`, `m104`, `m105`). **Obligatoria.**
 - **PARTE B** (`INICIO PARTE B` … `FIN PARTE B`): los 50 **triggers** (3 migraciones: `m004`, `m201`, `m203`), defensa extra. **Opcional**: la API ya impide borrar y modificar lo protegido.
 
 **Si el hosting no permite triggers**, la importación se detendrá al llegar a la PARTE B con el error `#1419 - You do not have the SUPER privilege and binary logging is enabled` (o `#1227`). **No pasa nada**: la PARTE A ya quedó completa. Dos opciones: dejar la base así, o (para un registro limpio) vaciar la base y usar **`install_sin_triggers.sql`**, que contiene solo la PARTE A. Para instalar los triggers después: `install_solo_triggers.sql` o `php artisan dga:triggers`. Ver 8.D.
@@ -324,8 +326,8 @@ Es el caso más probable en un plan compartido (error 1419 con registro binario 
 
 ### 8.E Verificar que las tablas quedaron
 - [ ] phpMyAdmin → la base tiene **42 tablas** (41 de la plataforma, entre ellas `cmp_proveedores`, más `migrations`).
-- [ ] `SELECT migration FROM migrations;` → 12 filas (la última, `m205_compras_tres_cotizaciones`). (Con `artisan migrate` son 12 aunque se hayan omitido los triggers: Laravel registra esas tres migraciones como aplicadas y por eso los triggers omitidos se instalan con `dga:triggers`, no volviendo a correr `migrate`. Con `install_sin_triggers.sql` son 9.)
-- [ ] `SELECT COUNT(*) FROM cmp_catalogo;` → **118**; `cmp_config` → **18**; `cotizaciones_minimas` → `3`; `umbral_cotizacion_simple` → `1000`; `umbral_sin_cotizacion` → `100`; `inv_ubicaciones` → **29**.
+- [ ] `SELECT migration FROM migrations;` → 15 filas (la última, `m105_inv_cargos_perdida_cobro`; `m103` y `m104` van justo antes porque se aplican **después** de `m205` por la fecha de su archivo). (Con `artisan migrate` son 15 aunque se hayan omitido los triggers: Laravel registra esas tres migraciones como aplicadas y por eso los triggers omitidos se instalan con `dga:triggers`, no volviendo a correr `migrate`. Con `install_sin_triggers.sql` son 12.)
+- [ ] `SELECT COUNT(*) FROM cmp_catalogo;` → **118**; `cmp_config` → **20**; `cotizaciones_minimas` → `3`; `umbral_cotizacion_simple` → `1000`; `umbral_sin_cotizacion` → `100`; `inv_ubicaciones` → **29**.
 
 ---
 
@@ -341,6 +343,8 @@ La semilla trae la **lista de personas** del flujo de Compras (aprobadores de Fi
   Ese participante es quien **recibe el aviso «Pago pendiente · FOLIO»** (no lleva CLABE ni dirección). Sin un participante activo con ese rol —y con su correo dentro de `correo_dominios_permitidos`— nadie recibe el aviso aunque la cola de la pantalla sí muestre el pago. El correo de Tesorería, en cambio, ya solo recibe las compras **en efectivo**.
 - [ ] **Es idempotente** (se puede correr varias veces; actualiza lo que ya existe). Cuidado: correrla de nuevo restablece el tope a lo que diga el archivo.
 - [ ] **No suba la semilla real a `public_html`, ni a un repositorio, ni al paquete que se entrega.** Bórrela del servidor después de correrla.
+
+**Después de la carga inicial, el Directorio se administra en la aplicación** (no hace falta volver a correr la semilla): `admin`, `talento` y `capturista` administran a todos (con las reservas de los roles críticos y el tope, que son solo de `admin`) y `adquisiciones`, **solo a los solicitantes (líderes de área)**; ver §15 («Dos clases de usuarios») y §16.4 (carga de líderes por CSV y lista de correos permitidos).
 
 **Regla vigente de autorización:** decide **solo Finanzas**; basta **un** aprobador cuyo tope cubra el monto de la compra. Dirección **no aprueba**: recibe un aviso informativo de las compras de más de $50,000 (`umbral_direccion`) y de las compras enviadas a autorización con una excepción de cotizaciones (sin botones: «no requiere tu autorización»). Los CEOs ya no participan. Si ningún aprobador activo cubre el monto, la compra no se puede enviar a autorización.
 
@@ -457,21 +461,61 @@ Un respaldo que nunca se restauró no es un respaldo. **Nunca restaure sobre la 
 
 ## 15. Usuarios, roles y liga con participantes
 
-No hay registro público ni recuperación de contraseña por correo: **las cuentas las crea Desarrollo** con `php artisan dga:usuario` (por SSH, o un cron de una sola vez, ver 8.C). Usuario: 3–64 caracteres `a-z 0-9 . _ -` (minúsculas). Contraseña: 10–72 caracteres.
+No hay registro público ni recuperación de contraseña por correo: **las cuentas con acceso las crea Desarrollo** con `php artisan dga:usuario` (por SSH, o un cron de una sola vez, ver 8.C). Usuario: 3–64 caracteres `a-z 0-9 . _ -` (minúsculas). Contraseña: 10–72 caracteres.
 
 | Rol | Quién | Qué ve y hace (resumen) |
 |---|---|---|
-| `admin` | Dirección General | Todo; asigna roles, topes y ligas. **No aprueba compras.** |
-| `capturista` | Líder de TI | Opera el dominio **Sistemas**. |
-| `mantenimiento` | Gerencia de Mantenimiento | Opera el dominio **Mantenimiento**. |
-| `adquisiciones` | Compras (opcional) | Cotiza, compara y compra; ve existencias sin costos (solo de pantalla; ver H6 en `SEGURIDAD.md`). |
+| `admin` | Dirección General (y Desarrollo TI) | Todo; asigna roles, topes y ligas. **No aprueba compras.** |
+| `capturista` | Líder de TI | Opera el dominio **Sistemas** y administra el árbol de ubicaciones; resuelve (Devuelto / No devuelto) los equipos de TI en la baja de personal. |
+| `mantenimiento` | Gerencia de Mantenimiento y sus técnicos (una cuenta por persona) | Opera el dominio **Mantenimiento**, administra el árbol de ubicaciones y, **en el Directorio, solo a los colaboradores** (personas sin roles de proceso, o solo `solicitante`). |
+| `adquisiciones` | Compras | Cotiza, compara y compra; ve existencias sin costos (solo de pantalla; ver H6 en `SEGURIDAD.md`). **En el Directorio administra a los solicitantes (líderes de área) y solo a ellos.** |
 | `finanzas` | Aprobadores | **Único nivel que autoriza** compras, dentro de su tope. Debe estar **ligado a un participante**. |
 | `tesoreria` | Tesorería | Registra la entrega del **efectivo** (caja chica) de las compras de efectivo. Ya **no** registra transferencias ni pagos con tarjeta. |
 | `cuentas_por_pagar` | Cuentas por pagar | **Rol nuevo.** Paga las compras por **transferencia o tarjeta**: ve su cola «Pagos por hacer» y registra el pago (referencia, fecha y comprobante). Da de alta y corrige proveedores del catálogo (RFC, CLABE…). No ve inventario ni cotizaciones. |
-| `talento` | Recursos Humanos | Solo lectura, responsivas y cargos por pérdida. |
+| `talento` | Recursos Humanos / Desarrollo Organizacional | Responsivas y cargos por pérdida (**solo lectura en inventario**: no marca equipos Devuelto/No devuelto); gestiona el **estado de cobro** de los cargos, confirma la baja de personal y **administra el Directorio** (menos los roles críticos y el tope). |
 | `solicitante` | Cualquier área | Consulta y levanta sus solicitudes. |
 
 Detalle completo por rol: `quasar-app/DEPLOY.md` §2 y `quasar-app/CAPACITACION.md`.
+
+### Dos clases de «usuarios»: quién administra cada una
+
+En esta plataforma «usuario» puede ser una de **dos cosas**; no se administran igual:
+
+| | **(a) Personas del Directorio** (solicitantes y demás participantes) | **(b) Cuentas con acceso** (login) |
+|---|---|---|
+| Qué son | Fichas de `cmp_participantes`: nombre, correo, área, sucursal, puesto, roles de proceso. **Sin contraseña.** Los **líderes de área** son de esta clase: no tienen cuenta; eligen su nombre en la liga pública `/compras/nueva` (botón «Liga para solicitantes» en Compras). La lista de esa liga = participantes **activos** con rol `solicitante`. | Filas de `profiles` (usuario, contraseña con bcrypt, rol de acceso). |
+| Se administran | **En la plataforma → Directorio**: alta, cambio de sucursal/área/correo/puesto, baja con motivo, reactivación e importación por CSV. | **Solo con `php artisan dga:usuario`** en el servidor: crear, cambiar rol o contraseña, desactivar, ligar a un participante. Sin pantalla, por diseño (menos superficie de escalamiento): la API a un `admin` solo le deja editar `display_name` y `participante_id`. |
+| Quién | `admin`, `talento`, `capturista`; **solo sobre solicitantes** (roles exactamente `solicitante`), `adquisiciones`; y **solo sobre colaboradores** (roles `[]` o `solicitante`), `mantenimiento`. | Desarrollo de TI. |
+
+Adquisiciones **no** puede asignar ni tocar a nadie con otro rol (infraestructura, mantenimiento, talento, auditor, ni los críticos finanzas, tesorería, cuentas por pagar, dirección, CEO y compras) ni el tope de aprobación: el servidor responde 400 «Adquisiciones solo administra a los solicitantes (líderes de área); los demás perfiles los administra Dirección, Talento o Soporte.» (`ParticipantesGuard`; matriz completa en `ARQUITECTURA.md` §9.3). Los roles críticos y el tope solo los administra `admin`.
+
+### Cuentas recomendadas para el equipo (una por persona; no compartir cuentas)
+
+| Quién | `--rol` | Por qué |
+|---|---|---|
+| Hugo Muñoz (Desarrollo TI) | `admin` | Administra todo (Directorio, Reglas, ligas, topes). Ya tiene acceso total a la base de datos: no es una exposición nueva. `admin` **no aprueba** compras. |
+| Rubén Sandoval (Desarrollo Organizacional) | `talento` | Administra el Directorio, ve responsivas y cargos por pérdida; **sin acceso a finanzas**. |
+| Mauricio (Adquisiciones) | `adquisiciones` | Cotiza y compra y, desde esta versión, administra solicitantes. |
+| Uriel (Soporte e Infraestructura) | `capturista` | **Fase 1:** lleva el inventario de TI, asigna los equipos y administra ubicaciones. |
+| Gerente de Mantenimiento y técnicos | `mantenimiento` | **Fase 1:** inventario de Mantenimiento, ubicaciones y colaboradores del Directorio. **Una cuenta por persona.** |
+
+La hoja por perfil (qué ve y qué puede cada cuenta, con el comando de cada una) está en `../ACCESOS_POR_PERFIL.md`.
+
+```bash
+# Sin contraseñas escritas en el comando: --generar (se muestra una sola vez) o --password-env=VAR
+php artisan dga:usuario crear usuario.admin   --nombre="Nombre Apellido" --rol=admin   --generar
+php artisan dga:usuario crear usuario.talento --nombre="Nombre Apellido" --rol=talento --generar
+php artisan dga:usuario listar            # confirmar que existe la cuenta `adquisiciones` de Mauricio; si falta:
+php artisan dga:usuario crear usuario.compras --nombre="Nombre Apellido" --rol=adquisiciones --generar
+```
+Las contraseñas se entregan por canal privado a cada persona. **Una cuenta por persona:** compartir cuentas rompe la bitácora (no se sabría quién hizo cada cambio).
+
+### Baja de una persona, y cambio de sucursal
+1. [ ] **Baja:** Directorio → «Desactivar» a la persona con **motivo** (deja de aparecer en la liga pública; nada se borra). **Si tiene equipos a su nombre** se abre el asistente «Baja de personal»: el custodio marca cada equipo **Devuelto** o **No devuelto** (cargo por pérdida) y, cuando todos están resueltos, se confirma la baja. El servidor **no deja** desactivar a una persona con equipos sin devolución ni cargo (tampoco a `admin`).
+2. [ ] Si **tenía una cuenta con acceso:** `php artisan dga:usuario listar` para encontrarla y `php artisan dga:usuario desactivar USUARIO` (las sesiones abiertas dejan de valer al instante). Este comando **solo advierte** si la persona ligada a la cuenta aún tiene equipos sin devolver: desactivar la cuenta **no** da de baja a la persona ni resuelve sus equipos.
+3. [ ] Si tenía un **rol crítico** (Finanzas, Tesorería, Cuentas por pagar, Dirección, Compras): solo `admin` puede darla de baja; **asegure que quede otro titular activo** (la pantalla avisa; para Finanzas debe quedar al menos un aprobador activo sin tope o con tope suficiente; Cuentas por pagar necesita participante activo **y** cuenta). Después `php artisan dga:diagnostico`.
+4. [ ] **Cambio de sucursal:** Directorio → «Editar» → cambiar la sucursal/ubicación → guardar (queda en la bitácora).
+5. [ ] **Reactivar:** Directorio → «Reactivar» (y `php artisan dga:usuario activar USUARIO` si tenía cuenta).
 
 ### Comandos de `dga:usuario`
 (Desde `~/dga-backend`, con `PHP` 8.3.)
@@ -547,6 +591,57 @@ Solo se aplica `m205_compras_tres_cotizaciones`. Mismos pasos que 16.2 (respaldo
 
 ---
 
+### 16.4 Si ya tenía instalada una versión SIN la administración de solicitantes por Adquisiciones (Directorio) — **sin migración nueva**
+
+Esta actualización cambia **código y pantalla**, no la base: en esa versión seguían **12 migraciones** (la última, `m205`; hoy son 15 por la Fase 1, §16.5). Cambia la política de `cmp_participantes` (ahora `adquisiciones` puede insertar y actualizar), el guard `ParticipantesGuard` y el Directorio de la app (`access.js`, `DirectorioTab.vue`, `ParticipanteModal.vue`, `ImportarCsvModal.vue`). Quien ya podía administrar el Directorio (`admin`, `talento`, `capturista`) no cambia.
+1. [ ] **Respaldo** de la base y de `storage/app/dga/files/` (paso 14).
+2. [ ] Suba la versión nueva de `app/`, `bootstrap/` (sin pisar `bootstrap/cache/`), `config/`, `database/`, `routes/` y `artisan` a `dga-backend/`. **No sobrescriba `.env` ni `storage/`.** (Pasos 2 y 3 de este §16.)
+3. [ ] `php artisan migrate --force` por si alguna migración faltara (debe decir «Nothing to migrate» si ya está al día). **No** reimporte `install_completo.sql` sobre esta base.
+4. [ ] Compile y suba la SPA completa: `VITE_API_URL=/api npm run build` y todo el contenido de `dist/spa/` a `public_html/` (con su `.htaccess`).
+5. [ ] Si usó `config:cache`: `php artisan config:clear` (la política vive en `config/dga_politicas.php`). Si el servidor parece seguir con el código viejo, espere unos minutos o reinicie PHP desde hPanel.
+6. [ ] **Cree las cuentas del equipo** (§15, «Cuentas recomendadas»): Hugo `admin`, Rubén `talento`; confirme la de Mauricio (`adquisiciones`) con `php artisan dga:usuario listar`.
+7. [ ] **Ajuste `correo_dominios_permitidos`** para que los líderes reciban sus avisos (abajo) y compruebe con `php artisan dga:diagnostico`.
+8. [ ] **Cargue a los líderes** (Directorio → «Importar CSV» → «Descargar plantilla CSV»; columnas `nombre,correo,area,sucursal,puesto,roles`; `sucursal` con el nombre del catálogo de ubicaciones). El archivo lo envía Rubén por canal privado (no por correo abierto ni repositorio).
+9. [ ] **Pruebe:** con la cuenta de Adquisiciones, dar de alta un solicitante de prueba (aparece en `/compras/nueva`) y comprobar que **no** puede editar a una persona de Finanzas (aparece en solo lectura; por la API sería 400); un líder nuevo ve su nombre en la liga y, al enviar una requisición, recibe el correo de confirmación.
+
+**La lista de destinos de correo (`cmp_config.correo_dominios_permitidos`).** El emisor **solo envía** a las direcciones o dominios de esa lista (`Emisor::permitido`): una entrada **con «@» en medio** (`persona@ejemplo.mx`) es una dirección exacta; `ejemplo.mx` o `@ejemplo.mx` cubre **todo ese dominio, sin subdominios** (no cubre `mail.ejemplo.mx`). Un líder que no esté cubierto **sí queda registrado** y su solicitud **sí se crea**, pero **no recibe ningún aviso** (su correo queda en estado `error` con «Destinatario fuera de la lista de dominios permitidos.»). La lista **no se edita desde la pantalla** (*Directorio → Reglas* no la muestra); la edita Desarrollo por SQL (phpMyAdmin) o por la API como `admin`. **Conserve las entradas actuales:**
+```sql
+SELECT valor FROM cmp_config WHERE clave = 'correo_dominios_permitidos';            -- anote lo que hay
+-- (A) agregar un dominio SIN tocar lo ya existente:
+UPDATE cmp_config SET valor = JSON_ARRAY_APPEND(valor, '$', 'ejemplo.mx') WHERE clave = 'correo_dominios_permitidos';
+-- (B) o reescribir la lista completa (incluya TODO lo que ya había; el UPDATE reemplaza el arreglo entero):
+UPDATE cmp_config SET valor = JSON_ARRAY('direccion.actual@ejemplo.mx', 'ejemplo.mx')   WHERE clave = 'correo_dominios_permitidos';
+-- (C) si la fila no existiera (no debería: la crea m003):
+INSERT INTO cmp_config (clave, valor, descripcion) VALUES ('correo_dominios_permitidos', JSON_ARRAY('ejemplo.mx'), 'Dominios o correos a los que el emisor SÍ puede enviar.')
+  ON DUPLICATE KEY UPDATE valor = VALUES(valor);
+SELECT valor FROM cmp_config WHERE clave = 'correo_dominios_permitidos';            -- comprobar
+```
+Después: `php artisan dga:diagnostico` (confirma que la lista **no está vacía** y cuántas entradas tiene; **no** muestra cuáles ni si un líder concreto está cubierto) y `php artisan dga:enviar-correos --dry-run` (muestra qué se enviaría y qué se bloquearía, sin enviar ni modificar nada). Para ver si a alguien le llegó o se bloqueó: `SELECT para_correo, tipo, estado, error FROM cmp_notificaciones WHERE tipo = 'confirmacion_solicitante' ORDER BY created_at DESC LIMIT 20;`. Un cambio por SQL **no queda en la bitácora de la plataforma**: anótelo.
+
+**Recomendación (decisión de Rubén y Hugo):** agregar los **dominios completos de la empresa** para que los líderes con correo corporativo funcionen sin tocar la lista con cada alta. **Contrapartida:** cualquier dirección de ese dominio, presente o futura, podría recibir avisos. Si se prefiere más control, agregue solo las direcciones exactas de cada líder.
+
+### 16.5 Pasar a la Fase 1 «solo inventario» (migraciones `m103`, `m104` y `m105` + interruptor de Compras)
+
+Qué trae esta versión: árbol de ubicaciones, responsable ligado al Directorio, baja de personal con equipos y cargos por pérdida, Mantenimiento administra colaboradores en el Directorio y el interruptor `DGA_MODULO_COMPRAS` (diseño: `ARQUITECTURA.md` §9.4 a §9.6). **Se suman 3 migraciones (15 en total)** que por la fecha de su archivo se aplican **después de `m205`**; no hay tablas ni triggers nuevos (siguen 42 y 50) y `cmp_config` pasa a **20 claves**. Las 29 ubicaciones existentes quedan como raíces del árbol; los equipos y responsivas existentes quedan con `responsable_id` vacío (texto «legado» válido hasta vincularlos).
+
+1. [ ] **Respaldo** de la base y de `storage/app/dga/files/` (paso 14). Esta versión altera tablas existentes: no se hace sin respaldo.
+2. [ ] Suba la versión nueva de `app/`, `bootstrap/` (sin pisar `bootstrap/cache/`), `config/`, `database/`, `routes/` y `artisan` a `dga-backend/`. **No sobrescriba `.env` ni `storage/`** (pasos 2 y 3 de este §16).
+3. [ ] **Receta de variables.** En el `.env` agregue `DGA_MODULO_COMPRAS=false` (la línea ya viene documentada en `.env.example`; **no** copie el `.env.example` encima del `.env`). Es la única variable nueva. Revise de paso que `DGA_SMTP_REDIRIGIR_A` esté vacío en producción.
+4. [ ] `php artisan migrate --pretend` (opcional: ver las sentencias) y **`php artisan migrate --force`**: aplica solo `m103`, `m104` y `m105`. **No** reimporte `install_completo.sql` sobre una base ya instalada (sus `ALTER` no se pueden repetir; los `install_*.sql` ya vienen regenerados y sirven solo para instalaciones nuevas). Sin SSH: cron de una sola vez (8.C).
+5. [ ] `php artisan config:clear` (para que la variable surta efecto, también si alguna vez usó `config:cache`).
+6. [ ] Compile y suba la SPA completa (paso 12): en **PowerShell** `$env:VITE_API_URL='/api'; npm run build` (**no** en Git Bash: convierte `/api` en una ruta de Windows) y suba **todo** el contenido de `dist/spa/` a `public_html/` con su `.htaccess`.
+7. [ ] **Verifique el interruptor:** `https://DOMINIO/api/salud` debe responder `{"ok":true,"modulos":{"compras":false}}`; `php artisan dga:diagnostico` debe decir «Módulo de Compras Indirectas: APAGADO» y no debe haber `[FALLO]`; en la app ya no aparecen «Compras» ni «Proveedores» y `/compras/nueva` dice «Este módulo no está activo». Una RPC `cmp_*` (por ejemplo `cmp_directorio_publico`) responde **503** `modulo_inactivo`. El Directorio, el inventario y el login siguen funcionando.
+8. [ ] **Cree las cuentas** del equipo (§15 y `../ACCESOS_POR_PERFIL.md`): `admin`, `capturista` (Uriel), `mantenimiento` (una por persona), `talento` y `adquisiciones`.
+9. [ ] **Revise `correo_dominios_permitidos`** (§16.4): el aviso de baja con equipos no devueltos solo llega a quien esa lista cubra. Debe haber participantes **activos** con rol `talento` y `direccion` con su correo; `dga:diagnostico` cuenta los destinatarios.
+10. [ ] **Cargue a los líderes y colaboradores** por CSV (Directorio → «Importar CSV» → «Descargar plantilla CSV»; `sucursal` con el nombre del catálogo de ubicaciones, tal cual). Las personas deben existir en el Directorio **antes** de asignarles equipos.
+11. [ ] **Pruebe** (resumen; la lista completa está en el §17): crear ubicaciones hijas, asignar un equipo a una persona del Directorio, intentar dar de baja a esa persona (se rechaza), marcar el equipo «No devuelto» y ver el cargo y el correo `aviso_baja_equipos_no_devueltos` (con `DGA_SMTP_REDIRIGIR_A` apuntando a una dirección interna de TI en la instalación de prueba).
+
+**Cómo volver a encender Compras** (más adelante, después de hablarlo con Finanzas y Dirección): en el `.env`, `DGA_MODULO_COMPRAS=true` → `php artisan config:clear`. **No hay migración ni hay que recompilar la app** (esta lee `/api/salud` al arrancar; basta recargar la página). Verifique con `/api/salud` y `dga:diagnostico` («ACTIVO»). Con Compras encendido hay que haber hecho lo que Compras necesita (topes y ligas de Finanzas, participante y cuenta de Cuentas por pagar, `correo_dominios_permitidos`; §15 y §16.2), porque mientras estuvo apagado nada de eso se revisó. La trazabilidad de las compras hechas mientras estuvo apagado **no existe en la plataforma** (vive en la Hoja de Finanzas).
+
+**Cómo volver a la versión anterior (si algo sale mal).** Restaure el respaldo del paso 1 (base y archivos) y el código anterior. Las migraciones no tienen reversa por diseño (`migrate:rollback` está bloqueado) y `m103`–`m105` agregan columnas: **no intente quitarlas a mano**; restaure el respaldo.
+
+---
+
 ## 17. Listas de verificación
 
 ### Fase 1 — Instalación de PRUEBA (obligatoria antes de producción)
@@ -560,12 +655,15 @@ El backend se probó con pruebas automáticas contra PHP 8.3 y MySQL 8.0 en una 
 - [ ] Plantilla `semilla_participantes.ejemplo.sql` cargada (correos `@ejemplo.mx`) y usuarios `finanzas` ligados a sus participantes.
 - [ ] Aplicación compilada con `VITE_API_URL=/api` y subida a `public_html/` con su `.htaccess`.
 - [ ] Cron cada minuto (`schedule:run`) con la ruta de PHP 8.3 que corresponda.
+- [ ] **Fase 1 «solo inventario»:** `DGA_MODULO_COMPRAS=false` + `php artisan config:clear` (§16.5): `/api/salud` → `{"ok":true,"modulos":{"compras":false}}` y `dga:diagnostico` → «APAGADO». **Con el interruptor apagado se omiten las pruebas de Compras de esta lista** (responden 503); para probar Compras, deje la instalación de prueba con `true`.
 - [ ] Lista de verificación post-despliegue (abajo) y el *smoke test* funcional (`quasar-app/DEPLOY.md` §6), más estas pruebas del negocio:
+  - [ ] **Inventario (Fase 1):** (a) árbol de ubicaciones: crear hijos (piso, bodega), rechazo de nombre repetido entre hermanos, de ciclo y de baja con equipos adentro, y el QR público con la ruta completa y sin costos; (b) asignar un equipo a una persona **activa** del Directorio y vincular uno «legado»; (c) **baja de personal:** el servidor rechaza desactivar a quien tiene equipos sin devolución ni cargo (también como `admin`); «No devuelto» genera el cargo `pendiente` y **un** correo `aviso_baja_equipos_no_devueltos` a `talento` y `direccion`; `talento` no tiene botones Devuelto/No devuelto pero sí «Confirmar baja» y el estado de cobro (`condonado` y `recuperado` piden motivo); (d) `mantenimiento` administra colaboradores en el Directorio y **no** a quien tenga otro rol.
   - [ ] Cada rol ve solo su menú e Inicio.
   - [ ] Requisición pública `/compras/nueva` → cotizar (hoja comparativa) → **registrar al proveedor elegido en el catálogo** → autorizar: hasta $10,000 la reciben los dos aprobadores de la plantilla (basta uno); de más de $10,000 solo el primero; de más de $50,000 Dirección recibe además un aviso informativo (no aprueba) → fondeo → compra con comprobante → recepción → stock.
   - [ ] **Catálogo y ruteo de pagos:** (a) Adquisiciones **no puede** pedir la autorización sin proveedor registrado (mensaje «Registra al proveedor elegido en el catálogo…»); (b) una CLABE o un RFC con formato inválido se rechazan; (c) una compra de **remisión (efectivo)** llega a Tesorería y una de **factura por transferencia o tarjeta** a Cuentas por pagar (avisos `tesoreria_fondos` / `pago_pendiente` en `cmp_notificaciones`); (d) Cuentas por pagar registra el pago con referencia (en tarjeta, solo 4 dígitos) y comprobante, y Tesorería **no puede** registrarlo; (e) la liga pública de aprobación muestra el proveedor **sin CLABE ni dirección**; (f) `DELETE` sobre `cmp_proveedores` da 405 y alerta a Dirección.
   - [ ] **Reglas de cotización:** (a) con $999.99 y **una** cotización la compra se envía a autorización; con $1,000.00 y una sola cotización **se rechaza** («Para compras de $1,000 o más se requieren 3 cotizaciones de proveedores distintos (hay 1)…»); con 3 cotizaciones completas de 3 proveedores distintos pasa (el mismo proveedor escrito con otras mayúsculas, acentos o espacios cuenta como uno); (a2) con $1,000 o más y **una** cotización, pasa si se documenta una excepción (producto especializado, adjudicación directa instruida por CEO o DGA, o urgencia) con justificación de 15 caracteres o más; sin justificación o sin «instruida por» se rechaza; la excepción ya no se puede cambiar después de pedir la autorización; Finanzas ve la leyenda «Excepción de cotizaciones: …», el solicitante no ve nada, y el rol `direccion` recibe el aviso «Para tu conocimiento: excepción de cotizaciones…» (sin liga ni botones, una sola vez por envío; con 3 cotizaciones o bajo $1,000 no se envía); (b) una compra **menor a $100** se captura como *registro de compra menor* (proveedor y precio de cada partida), Finanzas la ve con la leyenda «Compra menor (menos de $100): sin cotización, solo registro» y se autoriza normal; (c) con $100.00 o más el registro se rechaza («Una compra menor (solo registro) aplica únicamente por debajo de $100; …»); (d) un registro no se mezcla con cotizaciones completas activas.
   - [ ] Un usuario `finanzas` ligado al aprobador con tope bajo **no** ve botones de decisión en una compra de $61,000 y **sí** en una de $8,000; el rol `admin` no puede aprobar.
+  - [ ] **Directorio:** con la cuenta `adquisiciones` se da de alta un solicitante de prueba (aparece en `/compras/nueva`), se le cambia la sucursal, se desactiva con motivo y se reactiva; **no** puede editar a una persona de Finanzas, de Mantenimiento ni de Talento, ni asignar otro rol ni un tope (400 «Adquisiciones solo administra a los solicitantes…»); `admin`, `talento` y `capturista` siguen administrando como antes.
   - [ ] Un intento de borrar (`DELETE` con una sesión) **no borra** (405) y deja `intento_borrado` en la Bitácora y una alerta para Dirección.
   - [ ] Un usuario sin sesión **no** puede leer `inv_equipos`, `cmp_requisiciones`, `cmp_tokens`, `cmp_notificaciones` por la API.
   - [ ] Los correos llegan (con `DGA_SMTP_REDIRIGIR_A` apuntando a una dirección interna de TI, no a los usuarios finales).
@@ -610,7 +708,9 @@ Los comandos `curl` se corren desde su computadora (cambie `DOMINIO`).
 - [ ] Aplicación compilada con `VITE_API_URL=/api` (**sin** `VITE_ALLOW_DEMO`) y subida con su `.htaccess`.
 - [ ] SSL activo y *Forzar HTTPS* (en el sitio **y** comprobar `http://DOMINIO/api/salud` → 301).
 - [ ] Un envío de correo real a una dirección interna, con el cron de cada minuto corriendo.
-- [ ] Cargar el **directorio** (líderes de área, custodios): Compras → Directorio → importar CSV. Sin directorio, el formulario público no tiene a quién elegir.
+- [ ] Cargar el **directorio** (líderes de área, custodios): Directorio → «Importar CSV» → «Descargar plantilla CSV» (§16.4, paso 8). Sin directorio, el formulario público no tiene a quién elegir.
+- [ ] **Correos de los líderes:** `correo_dominios_permitidos` cubre sus direcciones o dominios (§16.4); si no, no reciben avisos.
+- [ ] **Cuentas del equipo:** una por persona (Hugo `admin`, Rubén `talento`, Mauricio `adquisiciones`); no se comparten (§15).
 - [ ] Carga inicial del inventario (ver `quasar-app/CAPACITACION.md` §1 y `quasar-app/IMPORTAR_COMPRAS.md`).
 - [ ] Respaldos confirmados y **una restauración probada** (paso 14.4).
 - [ ] Borrar del servidor la semilla real y cualquier `salida-*.txt`.
@@ -664,7 +764,8 @@ Todo se probó en local contra **PHP 8.3.36** y **MySQL 8.0.44** (Windows, con e
 
 - **Apache / LiteSpeed reales:** los `.htaccess` se revisaron como texto; `php -S` no los interpreta. Verifique en vivo la lista del paso 17 (403/404, reescritura, cabecera `Authorization`, redirección a HTTPS).
 - **MariaDB 10.6:** el SQL está en el subconjunto común, pero **no se corrió en MariaDB** (riesgos: `DEFAULT ('[]')` en columnas JSON, `JSON_CONTAINS` dentro de `CHECK`, columna generada, detección de JSON). Si Hostinger le da MariaDB, la importación puede ser la primera prueba real: avise de cualquier error con el mensaje exacto.
-- **El SMTP real de Hostinger:** solo se probó contra un servidor SMTP de pruebas. El envío real, la entrega y el spam deben verificarse (paso 17).
+- **El SMTP real de Hostinger:** solo se probó contra un servidor SMTP de pruebas. El envío real, la entrega y el spam deben verificarse (paso 17), **incluido el aviso de baja con equipos no devueltos** (Fase 1).
+- **Las migraciones `m103`–`m105` y el interruptor `DGA_MODULO_COMPRAS` en un Hostinger real** (ni con MariaDB, ni con `config:cache`): solo se probaron en local.
 - **Triggers en hosting compartido:** el error 1419 real nunca se reprodujo (el servidor de pruebas tiene SUPER); solo se **simuló** (`DGA_TEST_SIN_TRIGGERS=1`).
 - **El usuario de base sin DROP/DELETE** y `TRUNCATE`.
 - **El cron de hPanel** (sintaxis de `%`, redirecciones y la ruta de PHP según su plan), el **plan de respaldos** de Hostinger y `mysqldump` en su servidor.

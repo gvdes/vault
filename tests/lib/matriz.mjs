@@ -71,6 +71,15 @@ export function generarMatriz() {
   }
   // rol nuevo: mismo veredicto que Tesorería en todo lo que ya existía
   for (const info of Object.values(tablas)) for (const porRol of Object.values(info.cmds)) porRol[ROL_NUEVO] = porRol[ROL_CLON]
+  // DISEÑO (no es de Postgres): Adquisiciones (Hugo, Rubén y Mauricio) da de alta, cambia de sucursal y da de baja a los SOLICITANTES desde el Directorio.
+  // La política abre insert/update de cmp_participantes a adquisiciones; que solo toque solicitantes lo impone ParticipantesGuard (se prueba en t35).
+  for (const cmd of ['insert', 'update']) tablas.cmp_participantes.cmds[cmd].adquisiciones = 'permitir'
+  // DISEÑO (Fase 1 «solo inventario», no es de Postgres): (a) Mantenimiento da de alta y edita COLABORADORES en el Directorio (la política abre insert/update a
+  // mantenimiento; que solo toque a quien tenga roles [] o ['solicitante'] lo impone ParticipantesGuard: t37); (b) Mantenimiento escribe el árbol de ubicaciones
+  // (m103: t36); (c) Talento da seguimiento al cobro de las bajas con adeudo: update de inv_cargos_perdida SOLO de las columnas de resolución (condicional por
+  // columna: se prueba en t37).
+  for (const cmd of ['insert', 'update']) { tablas.cmp_participantes.cmds[cmd].mantenimiento = 'permitir'; tablas.inv_ubicaciones.cmds[cmd].mantenimiento = 'permitir' }
+  tablas.inv_cargos_perdida.cmds.update.talento = 'condicional'
   // tabla nueva del catálogo de proveedores
   const cmds = {}
   for (const [cmd, roles] of Object.entries(PROVEEDORES.permitir)) cmds[cmd] = Object.fromEntries(todos.concat(ROL_NUEVO).map((r) => [r, roles.includes(r) ? 'permitir' : 'denegar']))

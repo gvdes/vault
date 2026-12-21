@@ -11,7 +11,7 @@
 -- el archivo install_sin_triggers.sql en una base vacía (o dejar la base como quedó). La PARTE B está entre las marcas
 -- «INICIO PARTE B» y «FIN PARTE B» por si se prefiere cortarla a mano.
 --
--- Migraciones de la PARTE A (esquema y semillas): m001_esquema, m002_auth_y_soporte, m003_semillas, m005_limite_tasa, m101_inventario_auditoria_foto, m102_texto_largo, m202_compras_proveedores, m204_compras_compra_menor, m205_compras_tres_cotizaciones
+-- Migraciones de la PARTE A (esquema y semillas): m001_esquema, m002_auth_y_soporte, m003_semillas, m005_limite_tasa, m101_inventario_auditoria_foto, m102_texto_largo, m202_compras_proveedores, m204_compras_compra_menor, m205_compras_tres_cotizaciones, m103_inv_ubicaciones_arbol, m104_inv_responsable_directorio, m105_inv_cargos_perdida_cobro
 -- Migraciones de la PARTE B (triggers opcionales): m004_triggers, m201_compras_triggers, m203_compras_proveedores_triggers
 --
 -- Antes de importar: cree la base de datos vacía en hPanel y SELECCIÓNELA en phpMyAdmin (este archivo no contiene CREATE DATABASE ni USE).
@@ -1159,6 +1159,82 @@ UPDATE `cmp_config` SET `descripcion` = 'Compras con monto MENOR a este valor (M
 UPDATE `cmp_config` SET `descripcion` = 'Cotizaciones completas de proveedores distintos que se exigen cuando el monto llega a umbral_cotizacion_simple (3 por política), salvo excepción documentada: producto especializado, adjudicación directa instruida por CEO/DGA o urgencia, con justificación; la excepción da aviso informativo a Dirección. Las compras menores a umbral_sin_cotizacion solo llevan el registro.' WHERE `clave` = 'cotizaciones_minimas';
 
 -- ======================================================================================================================
+-- Migración m103_inv_ubicaciones_arbol.sql
+-- ======================================================================================================================
+-- m103: árbol de ubicaciones (Fase 1 «solo inventario»). `inv_ubicaciones` pasaba de ser una lista PLANA (sucursal | cedis | oficina) a un ÁRBOL:
+-- un sitio (sucursal, CEDIS u oficina) contiene pisos, áreas, bodegas, salas, anaqueles u «otro», hasta 6 niveles.
+--   * padre_id (FK a sí misma, sin CASCADE: nada se borra), codigo, notas, orden, motivo_baja, created_at y updated_at.
+--   * `tipo` amplía su CHECK: sucursal, cedis, oficina (sitios, SOLO raíces) + piso, area, bodega, sala, anaquel, otro (hijos).
+-- Las ubicaciones que ya existen quedan como RAÍCES (padre_id NULL): nada se mueve ni se borra solo.
+-- Las reglas (raíz/hijo por tipo, profundidad máxima 6, sin ciclos, nombre único entre hermanos, baja con motivo y sin equipos/material/
+-- auditorías en curso en el subárbol ni hijos activos, reactivación solo con el padre activo, lat/lng solo en raíces) las aplica el
+-- servidor (Domain/Inventario/UbicacionesGuard.php); aquí quedan las columnas y el CHECK de tipo.
+-- Subconjunto común MySQL 8.0 / MariaDB 10.6. Los ALTER no son re-ejecutables: los controla la tabla `migrations` de Laravel (o el instalador SQL).
+
+ALTER TABLE `inv_ubicaciones` ADD COLUMN `padre_id` VARCHAR(64) NULL DEFAULT NULL;
+ALTER TABLE `inv_ubicaciones` ADD COLUMN `codigo` VARCHAR(40) NULL DEFAULT NULL;
+ALTER TABLE `inv_ubicaciones` ADD COLUMN `notas` TEXT NULL DEFAULT NULL;
+ALTER TABLE `inv_ubicaciones` ADD COLUMN `orden` INT NOT NULL DEFAULT 0;
+ALTER TABLE `inv_ubicaciones` ADD COLUMN `motivo_baja` VARCHAR(500) NULL DEFAULT NULL;
+-- created_at / updated_at: las filas que ya existen reciben una fecha FIJA (1 de octubre de 2026, inicio del proyecto) para que la migración sea reproducible
+-- (artisan migrate e install_completo.sql dejan los mismos datos); las nuevas usan CURRENT_TIMESTAMP(3) como el resto de las tablas.
+ALTER TABLE `inv_ubicaciones` ADD COLUMN `created_at` DATETIME(3) NOT NULL DEFAULT '2026-10-01 00:00:00.000';
+ALTER TABLE `inv_ubicaciones` ADD COLUMN `updated_at` DATETIME(3) NOT NULL DEFAULT '2026-10-01 00:00:00.000';
+ALTER TABLE `inv_ubicaciones` MODIFY `created_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3), MODIFY `updated_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3);
+ALTER TABLE `inv_ubicaciones` ADD KEY `inv_ubicaciones_padre_idx` (`padre_id`, `activo`);
+ALTER TABLE `inv_ubicaciones` ADD CONSTRAINT `inv_ubicaciones_padre_id_fkey` FOREIGN KEY (`padre_id`) REFERENCES `inv_ubicaciones` (`id`);
+ALTER TABLE `inv_ubicaciones` DROP CONSTRAINT `inv_ubicaciones_tipo_check`;
+ALTER TABLE `inv_ubicaciones` ADD CONSTRAINT `inv_ubicaciones_tipo_check` CHECK ((tipo IN ('sucursal', 'cedis', 'oficina', 'piso', 'area', 'bodega', 'sala', 'anaquel', 'otro')));
+
+-- ======================================================================================================================
+-- Migración m104_inv_responsable_directorio.sql
+-- ======================================================================================================================
+-- m104: el responsable de un equipo deja de ser solo texto libre y se LIGA al Directorio (`cmp_participantes`).
+--   * inv_equipos.responsable_id e inv_responsivas.responsable_id (FK a cmp_participantes, sin CASCADE).
+--   * `usuario_asignado` (equipos) y `responsable` (responsivas) se CONSERVAN como el nombre mostrado: foto del nombre al asignar/devolver.
+-- Los equipos y responsivas que ya existen quedan con responsable_id NULL (solo texto, «legado») y siguen siendo válidos hasta que se vinculen.
+-- Las reglas (el participante existe y está activo, sincronía de nombre y puesto, el estado «asignado» exige responsable_id o el texto legado,
+-- candado al dar de baja a una persona con equipos) las aplica el servidor (Domain/Inventario/EquiposResponsableGuard.php,
+-- ResponsivasResponsableGuard.php y ParticipantesBajaGuard.php).
+-- Subconjunto común MySQL 8.0 / MariaDB 10.6. Los ALTER no son re-ejecutables: los controla la tabla `migrations` de Laravel (o el instalador SQL).
+
+ALTER TABLE `inv_equipos` ADD COLUMN `responsable_id` VARCHAR(64) NULL DEFAULT NULL;
+ALTER TABLE `inv_equipos` ADD KEY `inv_equipos_responsable_idx` (`responsable_id`, `estado`);
+ALTER TABLE `inv_equipos` ADD CONSTRAINT `inv_equipos_responsable_id_fkey` FOREIGN KEY (`responsable_id`) REFERENCES `cmp_participantes` (`id`);
+
+ALTER TABLE `inv_responsivas` ADD COLUMN `responsable_id` VARCHAR(64) NULL DEFAULT NULL;
+ALTER TABLE `inv_responsivas` ADD KEY `inv_responsivas_responsable_idx` (`responsable_id`);
+ALTER TABLE `inv_responsivas` ADD CONSTRAINT `inv_responsivas_responsable_id_fkey` FOREIGN KEY (`responsable_id`) REFERENCES `cmp_participantes` (`id`);
+
+-- ======================================================================================================================
+-- Migración m105_inv_cargos_perdida_cobro.sql
+-- ======================================================================================================================
+-- m105: baja de personal con equipos no devueltos. `inv_cargos_perdida` se liga a la persona del Directorio y lleva el estado del cobro:
+--   * participante_id (FK a cmp_participantes, NULL en los cargos anteriores), estado_cobro (pendiente | descontado_finiquito | pagado |
+--     condonado | recuperado; por omisión «pendiente»), fecha_resolucion, resuelto_por y motivo_resolucion.
+--   * Dos claves de cmp_config (idempotente: si ya existen, no se pisan):
+--       inv_responsiva_clausula  texto de compromiso de devolución que imprime la responsiva (editable por admin). TEXTO PROPUESTO: validar con Legal/RH.
+--       inv_dias_adeudo_alerta   días tras los que una baja con adeudo sin resolver aparece como alerta en Inicio (15).
+-- Las reglas (valor_calculado inmutable, estado_cobro solo talento/admin con motivo para condonado/recuperado, valor_cobrado solo admin/talento,
+-- el aviso por correo al registrar un cargo de una baja) las aplica el servidor (Domain/Inventario/CargosPerdidaGuard.php).
+-- Subconjunto común MySQL 8.0 / MariaDB 10.6. Los ALTER no son re-ejecutables: los controla la tabla `migrations` de Laravel (o el instalador SQL).
+-- El INSERT sí lo es. Nada se borra.
+
+ALTER TABLE `inv_cargos_perdida` ADD COLUMN `participante_id` VARCHAR(64) NULL DEFAULT NULL;
+ALTER TABLE `inv_cargos_perdida` ADD COLUMN `estado_cobro` VARCHAR(30) NOT NULL DEFAULT 'pendiente';
+ALTER TABLE `inv_cargos_perdida` ADD COLUMN `fecha_resolucion` DATETIME(3) NULL DEFAULT NULL;
+ALTER TABLE `inv_cargos_perdida` ADD COLUMN `resuelto_por` VARCHAR(255) NULL DEFAULT NULL;
+ALTER TABLE `inv_cargos_perdida` ADD COLUMN `motivo_resolucion` TEXT NULL DEFAULT NULL;
+ALTER TABLE `inv_cargos_perdida` ADD KEY `inv_cargos_perdida_participante_idx` (`participante_id`, `estado_cobro`);
+ALTER TABLE `inv_cargos_perdida` ADD CONSTRAINT `inv_cargos_perdida_participante_id_fkey` FOREIGN KEY (`participante_id`) REFERENCES `cmp_participantes` (`id`);
+ALTER TABLE `inv_cargos_perdida` ADD CONSTRAINT `inv_cargos_perdida_estado_cobro_check` CHECK ((estado_cobro IN ('pendiente', 'descontado_finiquito', 'pagado', 'condonado', 'recuperado')));
+
+INSERT INTO `cmp_config` (`clave`, `valor`, `descripcion`) VALUES
+('inv_responsiva_clausula', '"El responsable se obliga a conservar el equipo en buen estado, a usarlo solo para fines de la empresa y a devolverlo cuando termine su relación laboral o cuando se le requiera. En caso de no devolverlo, autoriza que se aplique el cargo correspondiente conforme a la política de la empresa y a la ley."', 'Texto de compromiso de devolución que imprime la responsiva de equipo. Lo edita Dirección (admin). TEXTO PROPUESTO: validar con Legal/RH antes de usarlo.'),
+('inv_dias_adeudo_alerta', '15', 'Días que una baja de personal con equipos no devueltos puede seguir sin resolver (cargo en estado pendiente) antes de aparecer como alerta en el Inicio de Talento y Dirección.')
+ON DUPLICATE KEY UPDATE `clave` = `clave`;
+
+-- ======================================================================================================================
 -- Registro de lo aplicado en la tabla `migrations` de Laravel (igual que lo hace php artisan migrate; no duplica)
 -- ======================================================================================================================
 INSERT INTO `migrations` (`migration`, `batch`)
@@ -1170,7 +1246,10 @@ SELECT `v`.`m`, 1 FROM (SELECT '2026_10_01_000001_m001_esquema' AS `m`
   UNION ALL SELECT '2026_10_01_000007_m102_texto_largo' AS `m`
   UNION ALL SELECT '2026_10_01_000009_m202_compras_proveedores' AS `m`
   UNION ALL SELECT '2026_10_01_000011_m204_compras_compra_menor' AS `m`
-  UNION ALL SELECT '2026_10_01_000012_m205_compras_tres_cotizaciones' AS `m`) AS `v`
+  UNION ALL SELECT '2026_10_01_000012_m205_compras_tres_cotizaciones' AS `m`
+  UNION ALL SELECT '2026_10_01_000013_m103_inv_ubicaciones_arbol' AS `m`
+  UNION ALL SELECT '2026_10_01_000014_m104_inv_responsable_directorio' AS `m`
+  UNION ALL SELECT '2026_10_01_000015_m105_inv_cargos_perdida_cobro' AS `m`) AS `v`
 WHERE NOT EXISTS (SELECT 1 FROM `migrations` AS `x` WHERE `x`.`migration` = `v`.`m`);
 
 -- ======================================================================================================================

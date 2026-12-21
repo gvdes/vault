@@ -231,7 +231,37 @@ class DgaUsuario extends Command
         $this->db->ejecutar('UPDATE profiles SET activo = ?, token_valido_desde = ?, updated_at = ? WHERE id = ?', [$activar ? 1 : 0, Clock::sql(), Clock::sql(), $f['id']]);
         $this->bitacora($activar ? 'USUARIO_ACTIVADO' : 'USUARIO_DESACTIVADO', $f, []);
         $this->line("Usuario «{$u}» " . ($activar ? 'activado' : 'desactivado (no se borra: nada se borra)') . '.');
+        if (!$activar) {
+            $this->advertirEquiposPendientes($f);
+        }
         return self::SUCCESS;
+    }
+
+    /**
+     * Si la cuenta está ligada a una persona del Directorio con equipos a su nombre sin devolver (estado distinto de baja y disponible), IMPRIME una
+     * advertencia: desactivar la cuenta no da de baja a la persona ni resuelve sus equipos. NO bloquea (la baja de la persona la bloquea el servidor
+     * en el Directorio, y la cuenta puede tener que cerrarse de inmediato por seguridad).
+     * @param array<string,mixed> $f fila de profiles
+     */
+    private function advertirEquiposPendientes(array $f): void
+    {
+        $pid = $f['participante_id'] ?? null;
+        if ($pid === null || $pid === '') {
+            return;
+        }
+        $equipos = $this->db->todos(
+            "SELECT e.id, e.numero_serie, e.modelo, fa.nombre AS familia FROM inv_equipos e LEFT JOIN inv_familias fa ON fa.id = e.familia_id
+              WHERE e.responsable_id = ? AND e.estado NOT IN ('baja', 'disponible') ORDER BY e.id",
+            [$pid]
+        );
+        if ($equipos === []) {
+            return;
+        }
+        $this->line('ADVERTENCIA: la persona ligada a esta cuenta (participante ' . $pid . ') tiene ' . count($equipos) . ' equipo(s) asignado(s) sin devolución ni cargo registrado:');
+        foreach (array_slice($equipos, 0, 10) as $e) {
+            $this->line('  - ' . trim(($e['familia'] ?? '') . ' ' . ($e['modelo'] ?? '')) . ' (serie ' . (($e['numero_serie'] ?? '') !== '' ? $e['numero_serie'] : 'sin serie') . ', id ' . $e['id'] . ')');
+        }
+        $this->line('  Desactivar la cuenta NO resuelve los equipos. Registra la devolución o el cargo por pérdida en la plataforma (Directorio > Baja de personal).');
     }
 
     private function ligar(): int

@@ -16,7 +16,9 @@ Lea primero `ARQUITECTURA.md` (§1 a §5) y la sección 6 de esta guía («Lo qu
 | Cambiar topes, umbrales, plazos de ligas, reglas del cotizador | tabla `cmp_config` y `cmp_participantes.tope_aprobacion` (desde la app) | §3.6 |
 | Cambiar un correo | `Correo/Plantillas.php`, `Servicios/*.php`, o `quasar-app/src/lib/compras/outbox.js` (el de autorización) | §3.7 |
 | Agregar una carpeta de archivos (bucket) | `config/dga.php` → `storage.buckets` | §3.8 |
-| Crear, cambiar de rol, desactivar o ligar un usuario | `php artisan dga:usuario …` | §3.9 |
+| Crear, cambiar de rol, desactivar o ligar una **cuenta con acceso** (login) | `php artisan dga:usuario …` (solo consola) | §3.9 |
+| Dar de alta, **cambiar de sucursal** o dar de baja a una **persona del Directorio** (líderes de área, aprobadores…), o cambiar quién puede administrarlas | la app (Directorio); política `cmp_participantes` + `ParticipantesGuard` + `access.js` | §3.9 y §3.18 |
+| Que un líder reciba correos (`correo_dominios_permitidos`) | SQL o API como `admin` (no está en pantalla) | §3.9 y `DEPLOY_HOSTINGER.md` §16.4 |
 | Cambiar el horario de las alertas, o los festivos si cambiara la ley | `quasar-app/src/lib/inventario/alertasControl.js` (es del front; los festivos se **calculan**, no se capturan) | §3.10 |
 | Cambiar un mensaje en español | donde nace: `ApiError::regla(...)` o el front | §3.11 |
 | Programar una tarea | `routes/console.php` | §3.12 |
@@ -24,6 +26,8 @@ Lea primero `ARQUITECTURA.md` (§1 a §5) y la sección 6 de esta guía («Lo qu
 | Agregar una **compuerta de estado** (requisito para entrar a un estado; ejemplo real: el proveedor del catálogo) | `Domain/Compras/Reglas.php` + una clase de dominio + su espejo en el front | §3.15 |
 | Extender el **catálogo de proveedores** (columna nueva) o los datos de un pago (`cmp_dinero.referencia`) | migración, `Proveedores.php`, `ProveedoresGuard`, política por columnas, front y `t29` | §3.16 |
 | Cambiar las **reglas de cotización** (mínimo de cotizaciones, umbral de 1 o 3 cotizaciones, umbral de «compra menor», tipos de excepción), o entender una migración que mezcla `ALTER` + `UPDATE` condicionado + `INSERT` (ejemplos reales: `m204` y `m205`) y un guard que envuelve a otro (`CotizacionesGuard`) | `cmp_config` (desde la app), migración, `CotizacionesGuard`, `Reglas::problemaCotizaciones` / `problemaRegistro`, `RequisicionesGuard`, front, `t33` y `t34` | §3.17 |
+| Apagar o encender **Compras** (Fase 1 «solo inventario»), o cambiar qué se bloquea cuando está apagado | `.env` `DGA_MODULO_COMPRAS` y `config/dga.php` (`modulos.compras`); `Dga\Modulos` y `ModuloCompras` | §3.19 |
+| Cambiar el **árbol de ubicaciones**, el **responsable ligado al Directorio**, la **baja de personal** o los **cargos por pérdida** | migraciones `m103`–`m105`, `UbicacionesGuard`, `EquiposResponsableGuard`, `ParticipantesBajaGuard`, `CargosPerdidaGuard`, política y `access.js` | §3.20 |
 | Correr o escribir pruebas | `tests/` | §4 |
 
 ## 2. Entorno de desarrollo local
@@ -52,12 +56,12 @@ php -S 127.0.0.1:8000 -t public public/index.php  # API en http://127.0.0.1:8000
 
 ### 3.1 Agregar una columna a una tabla existente
 
-**Regla: nunca edite una migración ya aplicada** (`m001…m205`): cree una nueva.
+**Regla: nunca edite una migración ya aplicada** (`m001…m205` y `m103…m105`): cree una nueva.
 
 1. Cree la clase de migración. El nombre **debe** ser `m` + 3 dígitos o más + `_descripcion_en_minusculas` (lo exige `dga:generar-instalador`). Convención de numeración: `m0xx` base, `m1xx` Inventario,
-   `m2xx` Compras (la última es `m205`); use `m3xx` para módulos propios. Los números `m202` y `m203` (catálogo de proveedores), `m204` (compra menor) y `m205` (tres cotizaciones y excepción) **ya existen**: los ejemplos de esta guía usan otros. Para migraciones reales que mezclan `ALTER`, `UPDATE` condicionado e `INSERT` idempotente, vea §3.17.
+   `m2xx` Compras (la última es `m205`); use `m3xx` para módulos propios. Ojo: **Laravel aplica por el nombre del archivo** (`2026_10_01_0000NN_…`), no por el número `mNNN`; `m103`–`m105` (Fase 1) se aplican después de `m205`. Los números `m103`, `m104` y `m105` (Fase 1 «solo inventario»), `m202` y `m203` (catálogo de proveedores), `m204` (compra menor) y `m205` (tres cotizaciones y excepción) **ya existen**: los ejemplos de esta guía usan otros. Para migraciones reales que mezclan `ALTER`, `UPDATE` condicionado e `INSERT` idempotente, vea §3.17.
    ```bash
-   php artisan make:migration m103_inv_equipos_notas_garantia     # EJEMPLO: crea database/migrations/AAAA_MM_DD_HHMMSS_m103_inv_equipos_notas_garantia.php
+   php artisan make:migration m106_inv_equipos_notas_garantia     # EJEMPLO: crea database/migrations/AAAA_MM_DD_HHMMSS_m106_inv_equipos_notas_garantia.php
    ```
 2. Reemplace el cuerpo de la clase por el patrón de las migraciones del proyecto (véase `2026_10_01_000007_m102_texto_largo.php`):
    ```php
@@ -304,16 +308,35 @@ Los buckets son **código/config**, no `.env`: `config/dga.php`, clave `storage.
 - Los archivos quedan en `DGA_STORAGE_RUTA/<bucket>/...` (se incluye en el respaldo: `DEPLOY_HOSTINGER.md` §14).
 - El front sube con `supabase.storage.from(bucket).upload(ruta, archivo)` (`apiClient.js`) y guarda la URL devuelta. Prueba: `t06-storage`.
 
-### 3.9 Usuarios: crear, cambiar de rol, desactivar
+### 3.9 Usuarios: dos clases y quién administra cada una
 
-Solo por consola (`php artisan dga:usuario …`; todos los comandos en `DEPLOY_HOSTINGER.md` §15). No hay registro público.
+En la plataforma «usuario» son **dos cosas distintas** (confundirlas es el error más común):
+
+| | **(a) Personas del Directorio** (`cmp_participantes`) | **(b) Cuentas con acceso** (`profiles`) |
+|---|---|---|
+| Qué son | Fichas sin contraseña: nombre, correo, área, sucursal, puesto, roles de proceso. Los **líderes de área son de esta clase** (no tienen cuenta): eligen su nombre en la liga pública `/compras/nueva`; la lista = participantes **activos** con rol `solicitante` (`cmp_directorio_publico`). Reciben los correos. | Usuario + contraseña + rol de acceso (`admin, capturista, mantenimiento, adquisiciones, finanzas, tesoreria, cuentas_por_pagar, talento, solicitante`). Entran a la aplicación. |
+| Dónde se administran | **En la aplicación (Directorio)**: alta, cambio de sucursal/área/correo/puesto, baja con motivo, reactivación, importación por CSV. | **Solo por consola**: `php artisan dga:usuario …` (comandos en `DEPLOY_HOSTINGER.md` §15). Por diseño no hay pantalla ni API para roles y contraseñas (menos superficie de escalamiento): la API a un `admin` solo le deja editar `display_name` y `participante_id`. |
+| Quién | `admin`, `talento`, `capturista` y, **solo sobre solicitantes**, `adquisiciones` (§3.18). | Desarrollo de TI. |
+
+**Cuentas con acceso (b).** No hay registro público.
 - Roles válidos: `admin, capturista, mantenimiento, adquisiciones, finanzas, tesoreria, cuentas_por_pagar, talento, solicitante`. Un rol **nuevo** es un cambio mayor: sigue la lista de §3.14 (el ejemplo real es `cuentas_por_pagar`).
+- **Cuentas recomendadas para el equipo** (una por persona; **no se comparten**: rompería la bitácora): Hugo → `admin` (administra todo; `admin` no aprueba compras); Rubén (Desarrollo Organizacional) → `talento` (administra el Directorio y ve responsivas; sin acceso a finanzas); Mauricio → su cuenta `adquisiciones` (administra solicitantes). Comandos de ejemplo (sin contraseñas escritas):
+  ```bash
+  php artisan dga:usuario crear usuario.admin   --nombre="Nombre Apellido" --rol=admin   --generar
+  php artisan dga:usuario crear usuario.talento --nombre="Nombre Apellido" --rol=talento --generar
+  php artisan dga:usuario crear usuario.compras --nombre="Nombre Apellido" --rol=adquisiciones --password-env=DGA_PW
+  ```
 - **La persona de Cuentas por pagar ya está definida** (Finanzas/Dirección); su nombre y correo van **solo** en `SEMILLA_CORREOS_REALES_mysql.sql` (se entrega por separado), no en estos documentos. Hay que hacer **dos cosas distintas**: cargar la semilla real (el *participante* recibe los avisos) y crear su *usuario* para que entre a la aplicación.
 - La cuenta de **Cuentas por pagar** se crea con `php artisan dga:usuario crear cuentas1 --nombre="Cuentas por pagar" --rol=cuentas_por_pagar --generar`; **no** necesita liga con un participante (solo Finanzas la necesita, para aprobar). Para que reciba el aviso «Pago pendiente» debe existir además **su participante** en el directorio con el rol `cuentas_por_pagar` y su correo real (`dga:diagnostico` avisa si falta alguno de los dos).
 - **Cambiar rol, contraseña o desactivar invalida al instante** las sesiones abiertas del usuario (`profiles.token_valido_desde`). **Nada se borra:** se desactiva (y se puede reactivar con `activar`).
-- Una cuenta `finanzas` solo puede aprobar dentro de la app si está **ligada** a un participante del directorio con el rol `finanzas` y un tope que cubra el monto: `php artisan dga:usuario ligar-participante USUARIO ID_PARTICIPANTE`.
+- Una cuenta `finanzas` solo puede aprobar dentro de la app si está **ligada** a un participante del directorio con el rol `finanzas` y un tope que cubra el monto: `php artisan dga:usuario ligar-participante USUARIO ID_PARTICIPANTE`. El `id` del participante se ve con `SELECT id, nombre FROM cmp_participantes WHERE activo;` (no hay comando que los liste).
 - Cada cambio queda en la bitácora (`USUARIO_CREADO`, `USUARIO_ROL`, `USUARIO_PASSWORD`, `USUARIO_ACTIVADO`/`USUARIO_DESACTIVADO`, `USUARIO_LIGADO`). Las contraseñas no se pasan por argumento: `--generar`, `--password-env=VAR` o `--password-stdin`.
-- El **directorio de participantes** (personas que reciben correos, con sus roles de proceso) se edita desde la aplicación (admin/talento/capturista) o con la semilla; dar de baja a alguien es desactivarlo (`activo`, con `motivo_baja`).
+
+**Personas del Directorio (a): recetas.** Todas se hacen en la aplicación (Directorio), sin tocar código; quien no puede administrar a una persona la ve en solo lectura.
+- **Dar de alta a un líder:** «+ Agregar persona» (rol Solicitante) o «Importar CSV» → «Descargar plantilla CSV». Columnas `nombre,correo,area,sucursal,puesto,roles` (varios roles separados por «; »; vacío = Solicitante); `sucursal` = nombre del catálogo de ubicaciones (`inv_ubicaciones`: 12 sucursales, 5 CEDIS y 12 oficinas/áreas, tal como en `database/sql/m003_semillas.sql`). Los nombres y correos reales **no** van en el paquete ni en estos documentos.
+- **Cambiar de sucursal (o de área, puesto, correo):** «Editar» sobre la persona y guardar. Si cambia el correo, el nuevo debe estar cubierto por `correo_dominios_permitidos` o dejará de recibir avisos.
+- **Dar de baja:** «Desactivar» con **motivo** (`activo`, `motivo_baja`; sale de la liga; nada se borra). Si tenía **cuenta con acceso**: `php artisan dga:usuario desactivar USUARIO` (sesiones invalidadas al instante). Si tenía un **rol crítico**, solo `admin` puede darla de baja y debe quedar **otro titular activo** (la app avisa; `dga:diagnostico` revisa Cuentas por pagar). Reactivar: «Reactivar» (y `dga:usuario activar`).
+- **Correos de los líderes:** el emisor solo envía a lo que cubra `cmp_config.correo_dominios_permitidos` (entrada con «@» en medio = dirección exacta; `dominio.mx` o `@dominio.mx` = todo el dominio, sin subdominios). Esa lista **no se edita desde la pantalla**: SQL de ejemplo y verificación en `DEPLOY_HOSTINGER.md` §16.4. Un líder fuera de la lista queda registrado pero no recibe avisos.
 
 ### 3.10 Cambiar el horario de las alertas (y los festivos, si algún día cambia la ley)
 
@@ -479,10 +502,39 @@ La justificación **no** lleva columna nueva: sigue en `cmp_requisiciones.excepc
 
 **Si Finanzas cambia las reglas.** El **mínimo de cotizaciones** (`cotizaciones_minimas`), el **umbral de 1 contra 3 cotizaciones** (`umbral_cotizacion_simple`) y el **umbral de compra menor** (`umbral_sin_cotizacion`): **sin código**, desde la app (Directorio → Reglas; solo `admin`; queda en la bitácora). El servidor los lee de `cmp_config` en cada validación y los mensajes y leyendas toman el valor real. Recuerde que el umbral es «menor a» **estricto** (con 1000: $999.99 basta 1; $1,000.00 exige el mínimo). Si Finanzas pide agregar o quitar un **tipo de excepción**, o cambiar quién puede instruir una adjudicación directa (`ceo`, `dga`), es un cambio de código (receta de arriba) y requiere decisión por escrito.
 
+### 3.18 Directorio: quién administra a quién (ejemplo real: `adquisiciones` y los solicitantes, `ParticipantesGuard`, sin migración)
+
+Cuando un rol debe administrar **solo a algunas personas** del Directorio, se combinan dos piezas (sin migración):
+1. **La política** (`config/dga_politicas.php`, `cmp_participantes`): qué roles pueden `insert` y `update` (sin `delete`: una baja es `activo = 0` con motivo). Hoy `insert` y `update` = `admin`, `talento`, `capturista`, `adquisiciones` y (Fase 1) `mantenimiento`; `select` = los ocho roles con acceso a Compras. Sin política que lo permita, la API contesta 403 antes de llegar al guard.
+2. **El guard** (`Domain/Compras/Guards/ParticipantesGuard.php`): decide *qué filas*. Para `adquisiciones`, los roles **nuevos y los viejos** de la fila deben ser exactamente `['solicitante']` (`soloSolicitante`: ni otros roles, ni arreglo vacío) y, si no, `ApiError::regla('Adquisiciones solo administra a los solicitantes (líderes de área); los demás perfiles los administra Dirección, Talento o Soporte.')` (HTTP 400). Después aplica las reservas de siempre: los roles críticos (`CRITICOS`: finanzas, tesoreria, cuentas_por_pagar, direccion, ceo, comprador) y el `tope_aprobacion` solo los cambia `admin`. Los procesos sin sesión (consola, cron) no tienen restricción. **El mensaje es contrato con el front** (`MSG_ADQUISICIONES_SOLO_SOLICITANTES` en `access.js` y `AVISO_ADQUISICIONES_SOLO_SOLICITANTES` en `directorioUtils.js`): si lo cambia, cámbielo en el guard, en `access.js`, en `directorioUtils.js` y en `t35`.
+3. **El front** debe decir lo mismo para no ofrecer lo que el servidor rechaza: `canManageDirectorio`, `canManageParticipante(rol, persona)`, `rolesAsignables(rol, todos)` y `canAssignRoles` en `quasar-app/src/lib/access.js`; `DirectorioTab.vue` (solo lectura con explicación), `ParticipanteModal.vue` (roles asignables) e `ImportarCsvModal.vue` con `clasificarFilaCsv` (`directorioUtils.js`: la fila con otro rol no se importa y dice por qué; el resto sí).
+
+**Matriz resultante** (detalle en `ARQUITECTURA.md` §9.3): `admin` todo; `talento` y `capturista` a todos menos roles críticos y tope; `adquisiciones` solo solicitantes; `mantenimiento` solo colaboradores (roles `[]` o `['solicitante']`; `soloColaborador` en el guard; mensaje «Mantenimiento solo administra a colaboradores y solicitantes…»); los demás roles, nada (403).
+
+**Para ampliar o recortar** quién administra a quién: ajuste la política (lista de roles), el guard (condición por rol), `access.js`/`directorioUtils.js` y `t35` en el mismo cambio; no hay migración. **Prueba.** `tests/t35-participantes-adquisiciones.mjs` (96 verificaciones): Adquisiciones da de alta, edita, cambia de sucursal, da de baja y reactiva a un solicitante; **no** puede tocar a quien tenga infraestructura, mantenimiento, talento, auditor, finanzas o comprador, ni agregar o quitar roles, ni el tope; correo duplicado (409); bitácora a nombre de quien lo hizo; los demás roles igual (403/401); `admin`, `talento` y `capturista` conservan lo que podían. **Casilla de prueba manual** (en pantalla, con datos de ejemplo `@ejemplo.mx`): con la cuenta de Adquisiciones dar de alta un solicitante, verlo en `/compras/nueva`, cambiarle la sucursal, desactivarlo y reactivarlo; y comprobar que **no** puede editar a una persona de Finanzas (solo lectura; por la API, 400).
+
+### 3.19 Interruptor de módulos: apagar o encender Compras (ejemplo real: `DGA_MODULO_COMPRAS`)
+
+Para que un módulo entero pueda quedar «construido pero apagado» sin borrarlo:
+1. **Variable en `.env`** y su lectura en `config/dga.php` (`modulos.compras.activo`, por omisión `true` para no cambiar instalaciones existentes). Documéntela en `.env.example`.
+2. **Reglas** en `Dga\Modulos` (`comprasActivo`, `bloqueaRest`, `bloqueaRpc`) y **compuerta** en el middleware `App\Http\Middleware\ModuloCompras` (rutas `rest/*` y `rpc/*`): con el módulo apagado responde 503 `modulo_inactivo` antes del controlador. La **lista de lo bloqueado vive solo en `config/dga.php`**: `tablas_escritura` (POST/PATCH), `rpc_prefijos` (`cmp_`), `rpc_extra` y `rpc_permitidas` (excepciones). Una RPC `cmp_*` nueva queda bloqueada sola; si debe seguir viva con Compras apagado, agréguela a `rpc_permitidas`.
+3. **Lo que nunca se bloquea:** Directorio (`cmp_participantes`), `cmp_config`, `cmp_notificaciones` y el emisor, `inv_*`, auth y storage. Si agrega una tabla que Compras escribe, agréguela a `tablas_escritura`.
+4. **Publicación:** `GET /api/salud` (`SaludController`) devuelve `modulos.compras`; el front lo lee en `quasar-app/src/lib/modulos.js` y oculta menús, rutas y tarjetas (`comprasActivo()` en `access.js`). En modo demo el interruptor es `VITE_MODULO_COMPRAS`.
+5. **Diagnóstico:** `dga:diagnostico` informa ACTIVO/APAGADO y, apagado, omite las revisiones de Finanzas y Cuentas por pagar.
+6. **Prueba:** `tests/t38-modulo-compras-apagado.mjs` (el apagado se fuerza con `configExtra` → `DGA_CONFIG_OVERRIDE`). **Encender de nuevo:** `DGA_MODULO_COMPRAS=true` y `php artisan config:clear`; sin migración.
+
+### 3.20 Árbol de ubicaciones, responsable ligado al Directorio y baja de personal (ejemplos reales: `m103`, `m104`, `m105`)
+
+Tres migraciones de la Fase 1 que sirven de ejemplo de «columna + guard + política + front»:
+- **`m103` árbol** (`inv_ubicaciones`): `padre_id` autorreferenciada (FK sin `CASCADE`), `codigo`, `notas`, `orden`, `motivo_baja`; el `CHECK` de `tipo` se reemplaza (`DROP CONSTRAINT` + `ADD CONSTRAINT`). Las filas existentes reciben una fecha fija en `created_at`/`updated_at` para que `migrate` y `install_completo.sql` dejen los mismos datos. Reglas en `UbicacionesGuard` (tipos de raíz/hijo, profundidad 6, ciclos, hermanos únicos con `Nombres::clave`, baja con motivo y sin contenido, `lat`/`lng` solo en raíces). La ruta completa sale de `RutaUbicacion::de()` y la usa la RPC pública `verificar_*` (`ubicacion_ruta`). Si cambia la profundidad máxima: `PROFUNDIDAD_MAX`, el texto del mensaje, el front (`gestionUbicaciones.js`) y `t36`.
+- **`m104` responsable:** `responsable_id` en `inv_equipos` e `inv_responsivas` (FK a `cmp_participantes`). `EquiposResponsableGuard` exige persona existente y activa **al asignar o cambiar de responsable** (para no bloquear ediciones de equipos cuyo responsable ya se dio de baja) y sincroniza nombre y puesto; el texto legado sigue siendo válido. `ParticipantesBajaGuard` (sobre `cmp_participantes`) es el candado de baja: sin excepción para roles con sesión; consola y cron exentos (`$ctx->actorId === null`). `DgaUsuario::advertirEquiposPendientes` solo advierte.
+- **`m105` cargos:** columnas de cobro en `inv_cargos_perdida` y dos claves de `cmp_config` con `INSERT … ON DUPLICATE KEY` (re-ejecutable). `CargosPerdidaGuard` aplica quién cambia qué (`valor_calculado` inmutable; `estado_cobro` y `valor_cobrado` solo `admin`/`talento`; reabrir solo `admin`; motivo para `condonado`/`recuperado`) y encola el aviso `aviso_baja_equipos_no_devueltos` (`Plantillas::avisoBajaEquiposHtml`, `Outbox::encolar`) al primer cargo de una baja. La política de `talento` sobre esa tabla va **por columnas**. Para agregar un estado de cobro: `CHECK` en una migración nueva, `CargosPerdidaGuard::ESTADOS`, `access.js`/`bajasAdeudo.js` y `t37`.
+- **Pasos comunes:** migración nueva (nunca editar `m103`–`m105`), `php artisan dga:generar-instalador`, política en `config/dga_politicas.php`, guard en `registro.php`, espejo en `access.js`, mensajes en español (contrato con el front) y prueba (`t36`, `t37`). Detalle: `ARQUITECTURA.md` §9.5 y §9.6.
+
 ## 4. Pruebas
 
 ### 4.1 Qué hay y qué necesita
-27 archivos `tests/t01…t34` (migraciones, auth, permisos, REST, «nada se borra», storage, RPC/guards, límite de tasa, textos largos, Inventario `t10–t13`, Compras `t21–t29`, `t33` y `t34`, correo `t30–t31`, seguridad `t32`). **`t29-compras-proveedores.mjs`** (244 verificaciones) cubre el catálogo de proveedores y el ruteo de pagos: permisos por rol, validaciones de RFC/CLABE/CP, RFC único, baja con motivo, «nada se borra», bitácora de cambios de CLABE y RFC, la compuerta, la inmutabilidad, el ruteo Tesorería / Cuentas por pagar (efectivo, transferencia y tarjeta), la liga pública sin CLABE ni dirección y el rol `cuentas_por_pagar`. **`t33-compras-compra-menor.mjs`** (113 verificaciones) cubre la compra menor y **`t34-compras-tres-cotizaciones.mjs`** (148 verificaciones) la regla de tres cotizaciones por monto, la excepción y el aviso a Dirección (§3.17). Todas usan los apoyos de `tests/fixtures/compras-lib.mjs` (`entorno`, `participantes`, `ligar`, `atajos`, `CLABE_OK`) y datos 100 % ficticios (`@ejemplo.mx`).
+31 archivos `tests/t01…t38` (cifra de la última corrida completa: `../LEEME_PRIMERO.md`, «Estado de las pruebas»; Fase 1 «solo inventario»: `t36` árbol de ubicaciones, `t37` responsable y baja de personal, `t38` interruptor de Compras; migraciones, auth, permisos, REST, «nada se borra», storage, RPC/guards, límite de tasa, textos largos, Inventario `t10–t13`, Compras `t21–t29`, `t33` y `t34`, correo `t30–t31`, seguridad `t32`, Directorio `t35`). **`t29-compras-proveedores.mjs`** (244 verificaciones) cubre el catálogo de proveedores y el ruteo de pagos: permisos por rol, validaciones de RFC/CLABE/CP, RFC único, baja con motivo, «nada se borra», bitácora de cambios de CLABE y RFC, la compuerta, la inmutabilidad, el ruteo Tesorería / Cuentas por pagar (efectivo, transferencia y tarjeta), la liga pública sin CLABE ni dirección y el rol `cuentas_por_pagar`. **`t33-compras-compra-menor.mjs`** (111 verificaciones) cubre la compra menor y **`t34-compras-tres-cotizaciones.mjs`** (148 verificaciones) la regla de tres cotizaciones por monto, la excepción y el aviso a Dirección (§3.17). **`t35-participantes-adquisiciones.mjs`** (96 verificaciones) cubre que Adquisiciones administre solo a los solicitantes del Directorio y a nadie más (§3.18). Todas usan los apoyos de `tests/fixtures/compras-lib.mjs` (`entorno`, `participantes`, `ligar`, `atajos`, `CLABE_OK`) y datos 100 % ficticios (`@ejemplo.mx`).
 Son **pruebas de aceptación en Node, sin dependencias de npm**: arrancan un servidor `php -S` real contra un MySQL de pruebas.
 
 Requisitos: **Node 18+** (usa `fetch`, `FormData` y `Blob` nativos), **PHP 8.3** con `vendor/` instalado, el cliente de línea de comandos **`mysql`** y un **servidor MySQL de pruebas** cuyo usuario pueda crear y borrar bases `dga_t_*` y crear triggers.
@@ -500,11 +552,11 @@ PHP_BIN  PHP_INI  MYSQL_BIN  MYSQL_HOST  MYSQL_PORT  MYSQL_USER  MYSQL_PASS
 ### 4.2 Cómo correrlas
 ```bash
 cd backend-laravel
-node tests/run-all.mjs t05          # un archivo (el filtro es una subcadena del nombre: t05, borrado, compras…)
+node tests/run-all.mjs t05          # un archivo (t01 … t38; el filtro es una subcadena del nombre: t05, borrado, compras…)
 node tests/run-all.mjs              # todas (largo; no lo haga si alguien más usa el mismo MySQL: las bases dga_t_* chocarían)
 ```
 Imprime un resumen por archivo («pasaron / fallaron / omitidas») y `TOTAL`; el código de salida es 1 si algo falló. `VERBOSO=1` imprime también las aserciones que pasan. `PHP_OPCACHE=0` apaga OPcache del servidor de pruebas.
-Última corrida completa en el equipo de desarrollo: **4,514 aprobadas, 0 fallos y 0 omitidas** (en 27 archivos). Es la cifra de esa máquina: **confírmela con una corrida completa en su entorno**.
+La cifra de la última corrida completa en el equipo de desarrollo está en `../LEEME_PRIMERO.md` («Estado de las pruebas», única fuente). En corridas completas anteriores `t01-migraciones` falló a veces de forma intermitente por el cliente `mysql` de Windows (resultados cortados bajo carga); repetida sola pasó completa. Es la cifra de esa máquina: **confírmela con una corrida completa en su entorno**.
 
 ### 4.3 Cómo escribir una nueva
 Cree `tests/t40-mi-prueba.mjs` (el nombre debe cumplir `^t\d+.*\.mjs$`; `run-all` las ejecuta en orden alfabético). Estructura (basada en `t05-borrado.mjs`):

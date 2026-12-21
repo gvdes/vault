@@ -7,6 +7,7 @@ use Dga\Config;
 use Dga\Db;
 use Dga\Domain\Compras\Correo\ErrorEnvio;
 use Dga\Domain\Compras\Correo\Transporte;
+use Dga\Modulos;
 use Dga\Support\MigracionSql;
 use Illuminate\Console\Command;
 use Illuminate\Console\Scheduling\Schedule;
@@ -107,6 +108,10 @@ class DgaDiagnostico extends Command
         $key = (string) config('app.key', '');
         $key === '' ? $this->fallo('APP_KEY vacía: genérela con  php artisan key:generate') : $this->ok('APP_KEY definida');
         (bool) config('app.debug') ? $this->aviso('APP_DEBUG=true: ponga APP_DEBUG=false en producción.') : $this->ok('APP_DEBUG=false');
+
+        Modulos::comprasActivo($cfg)
+            ? $this->ok('Módulo de Compras Indirectas: ACTIVO (DGA_MODULO_COMPRAS=true)')
+            : $this->ok('Módulo de Compras Indirectas: APAGADO (DGA_MODULO_COMPRAS=false, modo solo inventario): las RPC cmp_* y las escrituras de compras responden 503; Directorio, inventario y avisos siguen. Para encenderlo: DGA_MODULO_COMPRAS=true.');
 
         $secreto = (string) $cfg->get('jwt.secret', '');
         if (strlen($secreto) < 32 || stripos($secreto, 'CAMBIAR') !== false) {
@@ -229,15 +234,22 @@ class DgaDiagnostico extends Command
         $admins > 0 ? $this->ok("cuentas activas: $tot (administradores: $admins)") : $this->fallo("no hay ningún administrador activo (cuentas activas: $tot): cree uno con php artisan dga:usuario crear");
         $part = (int) $db->valor('SELECT COUNT(*) FROM cmp_participantes WHERE activo = 1');
         $part > 0 ? $this->ok("participantes activos en el directorio: $part") : $this->aviso('el directorio de participantes está vacío: cargue la semilla (database/semilla_participantes.ejemplo.sql adaptada) o impórtelos desde la app.');
-        $fin = (int) $db->valor("SELECT COUNT(*) FROM profiles WHERE role = 'finanzas' AND activo = 1 AND participante_id IS NOT NULL");
-        $fin > 0 ? $this->ok("usuarios de Finanzas ligados a un participante: $fin") : $this->aviso('ningún usuario con rol finanzas está ligado a un participante (sin la liga no pueden aprobar dentro de la app).');
-        // Pagos por transferencia o tarjeta: los recibe Cuentas por pagar. Sin un participante de ese rol nadie recibe el aviso «pago_pendiente»,
-        // y sin una cuenta de ese rol nadie registra el pago (Tesorería solo paga efectivo).
-        $cxpPart = (int) $db->valor("SELECT COUNT(*) FROM cmp_participantes WHERE activo = 1 AND JSON_CONTAINS(roles, '\"cuentas_por_pagar\"')");
-        $cxpUser = (int) $db->valor("SELECT COUNT(*) FROM profiles WHERE role = 'cuentas_por_pagar' AND activo = 1");
-        ($cxpPart > 0 && $cxpUser > 0)
-            ? $this->ok("Cuentas por pagar: $cxpUser cuenta(s) y $cxpPart participante(s) con el rol cuentas_por_pagar")
-            : $this->aviso("Cuentas por pagar incompleto (cuentas con rol cuentas_por_pagar: $cxpUser; participantes del directorio con ese rol: $cxpPart): sin ambas, las compras por transferencia o tarjeta no tienen quién las pague ni quién reciba el aviso de pago pendiente.");
+        if (Modulos::comprasActivo(Config::actual())) {
+            $fin = (int) $db->valor("SELECT COUNT(*) FROM profiles WHERE role = 'finanzas' AND activo = 1 AND participante_id IS NOT NULL");
+            $fin > 0 ? $this->ok("usuarios de Finanzas ligados a un participante: $fin") : $this->aviso('ningún usuario con rol finanzas está ligado a un participante (sin la liga no pueden aprobar dentro de la app).');
+            // Pagos por transferencia o tarjeta: los recibe Cuentas por pagar. Sin un participante de ese rol nadie recibe el aviso «pago_pendiente»,
+            // y sin una cuenta de ese rol nadie registra el pago (Tesorería solo paga efectivo).
+            $cxpPart = (int) $db->valor("SELECT COUNT(*) FROM cmp_participantes WHERE activo = 1 AND JSON_CONTAINS(roles, '\"cuentas_por_pagar\"')");
+            $cxpUser = (int) $db->valor("SELECT COUNT(*) FROM profiles WHERE role = 'cuentas_por_pagar' AND activo = 1");
+            ($cxpPart > 0 && $cxpUser > 0)
+                ? $this->ok("Cuentas por pagar: $cxpUser cuenta(s) y $cxpPart participante(s) con el rol cuentas_por_pagar")
+                : $this->aviso("Cuentas por pagar incompleto (cuentas con rol cuentas_por_pagar: $cxpUser; participantes del directorio con ese rol: $cxpPart): sin ambas, las compras por transferencia o tarjeta no tienen quién las pague ni quién reciba el aviso de pago pendiente.");
+        } else {
+            $this->line('       (revisiones de Finanzas y Cuentas por pagar omitidas: el módulo de Compras está apagado)');
+        }
+        // Aviso de baja de personal con equipos no devueltos (inv_cargos_perdida con participante_id): lo reciben los participantes activos con rol talento o direccion.
+        $aviso = (int) $db->valor("SELECT COUNT(*) FROM cmp_participantes WHERE activo = 1 AND TRIM(correo) <> '' AND (JSON_CONTAINS(roles, '\"talento\"') OR JSON_CONTAINS(roles, '\"direccion\"'))");
+        $aviso > 0 ? $this->ok("destinatarios del aviso de baja con equipos no devueltos (rol talento o direccion): $aviso") : $this->aviso('no hay participantes activos con rol talento o direccion: nadie recibiría el aviso de baja con equipos no devueltos.');
         $urlBase = json_decode((string) $db->valor("SELECT valor FROM cmp_config WHERE clave = 'url_base'"), true);
         (is_string($urlBase) && str_starts_with($urlBase, 'https://')) ? $this->ok("cmp_config.url_base = $urlBase") : $this->aviso('cmp_config.url_base vacía o sin https: las ligas de los correos saldrán rotas.');
         $dom = json_decode((string) $db->valor("SELECT valor FROM cmp_config WHERE clave = 'correo_dominios_permitidos'"), true);

@@ -34,27 +34,32 @@ export async function correr() {
 
     // ==================================================================== verificar_equipo / verificar_material
     t.grupo('verificar_equipo / verificar_material (QR públicos, sin costos)')
+    // Diferencia DELIBERADA (m103, árbol de ubicaciones): PHP agrega `ubicacion_ruta` (ruta completa «Sucursal › Piso 2 › Bodega»); Postgres no la tiene, así que se quita antes de comparar.
+    // Para una ubicación raíz (todas las de esta prueba) la ruta es igual al nombre; t36 prueba la ruta de los niveles.
+    const sinRuta = (filas) => filas.map(({ ubicacion_ruta: _r, ...f }) => f)
+    const rutaOk = (filas) => filas.every((f) => f.ubicacion_ruta === f.ubicacion)
     for (const rol of ['anon', 'solicitante', 'capturista', 'admin']) {
       const [p, h] = await A.rpc(rol, 'verificar_equipo', { p_id: 'e-sis' })
-      t.ok(p.res === 'ok' && h.res === 'ok' && JSON.stringify(canon(numerizar(p.valor))) === JSON.stringify(canon(h.valor)), `verificar_equipo (${rol}): mismas filas en Postgres y PHP`)
+      t.ok(p.res === 'ok' && h.res === 'ok' && JSON.stringify(canon(numerizar(p.valor))) === JSON.stringify(canon(sinRuta(h.valor))) && rutaOk(h.valor), `verificar_equipo (${rol}): mismas filas en Postgres y PHP (más ubicacion_ruta)`)
       const [pm, hm] = await A.rpc(rol, 'verificar_material', { p_id: 'm-a' })
-      t.ok(pm.res === 'ok' && hm.res === 'ok' && JSON.stringify(canon(numerizar(pm.valor))) === JSON.stringify(canon(hm.valor)), `verificar_material (${rol}): mismas filas en Postgres y PHP`)
+      t.ok(pm.res === 'ok' && hm.res === 'ok' && JSON.stringify(canon(numerizar(pm.valor))) === JSON.stringify(canon(sinRuta(hm.valor))) && rutaOk(hm.valor), `verificar_material (${rol}): mismas filas en Postgres y PHP (más ubicacion_ruta)`)
     }
     {
       const [, h] = await A.rpc('anon', 'verificar_equipo', { p_id: 'e-sis' })
-      t.igual(Object.keys(h.valor[0]).sort(), ['area_departamento', 'estado', 'familia', 'foto_url', 'id', 'marca', 'modelo', 'numero_serie', 'ubicacion', 'usuario_asignado'], 'verificar_equipo devuelve exactamente las 10 columnas de Postgres')
+      t.igual(Object.keys(h.valor[0]).sort(), ['area_departamento', 'estado', 'familia', 'foto_url', 'id', 'marca', 'modelo', 'numero_serie', 'ubicacion', 'ubicacion_ruta', 'usuario_asignado'], 'verificar_equipo devuelve las 10 columnas de Postgres + ubicacion_ruta (m103)')
       t.ok(!/SECRETO|F-SECRETA|98765|secreta\.pdf/.test(JSON.stringify(h.valor)), 'verificar_equipo NO filtra proveedor, factura ni costo')
       t.igual(h.valor[0].familia, 'Laptops', 'familia = nombre de la familia')
       t.igual(h.valor[0].ubicacion, 'Compras', 'ubicacion = nombre de la ubicación')
       const [, hm] = await A.rpc('anon', 'verificar_material', { p_id: 'm-a' })
-      t.igual(Object.keys(hm.valor[0]).sort(), ['cantidad_actual', 'descripcion', 'familia', 'id', 'marca', 'nombre', 'ubicacion', 'unidad_medida'], 'verificar_material devuelve exactamente las 8 columnas de Postgres')
+      t.igual(Object.keys(hm.valor[0]).sort(), ['cantidad_actual', 'descripcion', 'familia', 'id', 'marca', 'nombre', 'ubicacion', 'ubicacion_ruta', 'unidad_medida'], 'verificar_material devuelve las 8 columnas de Postgres + ubicacion_ruta (m103)')
       t.ok(!/5\.5|costo/.test(JSON.stringify(hm.valor)), 'verificar_material NO filtra costos')
       t.ok(hm.valor[0].cantidad_actual === 10 && typeof hm.valor[0].cantidad_actual === 'number', 'cantidad_actual es número JSON')
     }
     {
       const [p, h] = await A.rpc('anon', 'verificar_equipo', { p_id: 'e-sis2' })
-      t.ok(JSON.stringify(canon(numerizar(p.valor))) === JSON.stringify(canon(h.valor)) && h.valor[0].familia === 'PC' || h.valor[0].familia !== undefined, 'equipo con campos nulos: igual en ambos motores')
+      t.ok(JSON.stringify(canon(numerizar(p.valor))) === JSON.stringify(canon(sinRuta(h.valor))) && h.valor[0].familia === 'PC' || h.valor[0].familia !== undefined, 'equipo con campos nulos: igual en ambos motores')
       t.igual(h.valor[0].ubicacion, null, 'ubicación nula -> null')
+      t.igual(h.valor[0].ubicacion_ruta, null, 'y la ruta también')
     }
     for (const [fn, id] of [['verificar_equipo', 'no-existe'], ['verificar_equipo', 'E-SIS'], ['verificar_material', 'no-existe'], ['verificar_material', 'M-A'], ['verificar_equipo', ''], ['verificar_material', "x' OR '1'='1"]]) {
       const [p, h] = await A.rpc('anon', fn, { p_id: id })
