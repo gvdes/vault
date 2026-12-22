@@ -47,6 +47,13 @@ export async function correr() {
     const rd = await mtt.delete('inv_ubicaciones', 'id=eq.suc-nueva')
     t.ok(rd.status >= 400, `borrarla no se puede -> ${rd.status}`)
     t.igual(Number(fila("SELECT COUNT(*) c FROM inv_ubicaciones WHERE id = 'suc-nueva'").c), 1, 'sigue ahí')
+
+    t.grupo('Talento no puede cerrar una sucursal que todavía tiene equipo (aunque sea de un inventario que él no ve)')
+    t.estado(await tal.post('inv_ubicaciones', { id: 'suc-ocupada', nombre: 'Sucursal Ejemplo Sur', tipo: 'sucursal', activo: true, orden: 0 }), 201, 'Talento abre una sucursal')
+    t.estado(await mtt.post('inv_equipos', [pieza('h9', { ubicacion_id: 'suc-ocupada' })]), 201, 'Mantenimiento deja ahí una herramienta')
+    const rb = await tal.patch('inv_ubicaciones', 'id=eq.suc-ocupada', { activo: false, motivo_baja: 'Cierre' })
+    t.ok(rb.status >= 400, `la baja se rechaza -> ${rb.status}`)
+    t.igual(Number(fila("SELECT activo FROM inv_ubicaciones WHERE id = 'suc-ocupada'").activo), 1, 'sigue activa')
   } finally {
     await env.detener()
   }

@@ -90,7 +90,7 @@ export async function correr() {
     t.estado(await cap.post('inv_ubicaciones', { id: 'u-raiz', nombre: 'Sucursal Nueva Ejemplo', tipo: 'sucursal', activo: true, orden: 0 }), 201, 'Uriel crea un sitio de primer nivel')
     t.estado(await cap.post('inv_ubicaciones', { id: 'u-piso', nombre: 'Piso 1', tipo: 'piso', padre_id: 'u-raiz', activo: true, orden: 0 }), 201, 'y un hijo (piso)')
     t.estado(await mtt.post('inv_ubicaciones', { id: 'u-bod', nombre: 'Bodega general', tipo: 'bodega', padre_id: 'of-mantenimiento', activo: true, orden: 0 }), 201, 'Claudio crea una bodega bajo Mantenimiento')
-    t.estado(await tal.post('inv_ubicaciones', { id: 'u-tal', nombre: 'No', tipo: 'area', padre_id: 'u-raiz', activo: true, orden: 0 }), 403, 'Talento no crea ubicaciones')
+    t.estado(await env.api('adquisiciones').post('inv_ubicaciones', { id: 'u-adq', nombre: 'No', tipo: 'area', padre_id: 'u-raiz', activo: true, orden: 0 }), 403, 'Adquisiciones no crea ubicaciones')
     t.ok((await cap.post('inv_ubicaciones', { id: 'u-piso2', nombre: 'Piso 1', tipo: 'piso', padre_id: 'u-raiz', activo: true, orden: 0 })).status >= 400, 'dos hermanos con el mismo nombre se rechazan')
     t.ok((await cap.post('inv_ubicaciones', { id: 'u-raiz2', nombre: 'Raíz con tipo malo', tipo: 'piso', activo: true, orden: 0 })).status >= 400, 'una raíz solo puede ser sucursal, CEDIS u oficina')
 
