@@ -1,12 +1,17 @@
-# Arrancar la app en ceros para la carga real (Desarrollo TI)
+# Arrancar el inventario en ceros, conservando el directorio (Desarrollo TI)
 
-No se borra nada: se crea **una base nueva y vacía** y la app se apunta a ella. La base actual (con las pruebas y su bitácora) queda intacta;
-para volver basta regresar `DB_DATABASE` al nombre anterior.
+Lo cargado hasta hoy en los inventarios es de ejemplo. No se borra nada: se crea **una base nueva**, se le copia el directorio y la app se apunta a ella.
+La base actual queda intacta; para volver basta regresar `DB_DATABASE` al nombre anterior.
 
-**La base nueva trae:** los 29 sitios iniciales, las familias y el catálogo. **No trae:** inventario, personas del Directorio, cuentas,
-auditorías, solicitudes ni bitácora. Las personas y el inventario se suben desde la pantalla.
+| Se conserva (se copia) | Queda en ceros |
+|---|---|
+| Personas del Directorio (activas y dadas de baja) | Equipos, herramienta, materiales y sus movimientos |
+| Cuentas y contraseñas | Auditorías, responsivas, cargos por pérdida, mantenimientos |
+| Sucursales y ubicaciones (con árbol, puntos y bajas), familias | Solicitudes, proveedores y bitácora |
+| Ajustes (dominios de correo, reglas de inventario) | |
 
 Rama `DO` de `gvdes/vault` y `gvdes/vaultapp`. Si aún no se aplicó `ACTUALIZAR_TIPO_Y_SUCURSALES.md`, con estos pasos queda aplicado.
+Hacerlo cuando nadie esté capturando.
 
 ## 1. Código y respaldo
 
@@ -17,36 +22,18 @@ mysqldump --single-transaction -u USUARIO -p BASE_ACTUAL > respaldo_antes_de_cer
 
 ## 2. Base nueva
 
-Crear una base **vacía** (`utf8mb4` / `utf8mb4_unicode_ci`) con su usuario, poner su nombre en `.env` (`DB_DATABASE`, y `DB_USERNAME` / `DB_PASSWORD` si cambian) y:
+Crear una base **vacía** (`utf8mb4` / `utf8mb4_unicode_ci`) en el mismo servidor, con un usuario que además pueda **leer** la base actual
+(`GRANT SELECT ON BASE_ACTUAL.*`). Poner la nueva en `.env` (`DB_DATABASE`, y `DB_USERNAME` / `DB_PASSWORD` si cambian) y:
 
 ```bash
 php artisan config:clear && php artisan cache:clear
 php artisan migrate --force
+php artisan dga:copiar-directorio BASE_ACTUAL     # antes de crear ninguna cuenta: solo llena una base recién migrada
 ```
 
-Comprobar que `.env` sigue con `DGA_MODULO_COMPRAS=false`.
+El comando muestra cuántas personas, cuentas y ubicaciones copió. `BASE_ACTUAL` solo se lee. Comprobar que `.env` sigue con `DGA_MODULO_COMPRAS=false`.
 
-## 3. Cuentas (las anteriores no se copian)
-
-Una por persona. `--generar` muestra la contraseña temporal una sola vez; se entrega en persona.
-
-```bash
-php artisan dga:usuario crear USUARIO_DIRECCION --nombre="Nombre Apellido" --rol=admin --generar
-php artisan dga:usuario crear USUARIO_SOPORTE --nombre="Nombre Apellido" --rol=capturista --generar
-php artisan dga:usuario crear USUARIO_MTTO --nombre="Nombre Apellido" --rol=mantenimiento --generar
-php artisan dga:usuario crear USUARIO_TALENTO --nombre="Nombre Apellido" --rol=talento --generar
-```
-
-## 4. Dominios de correo permitidos (se copian de la base anterior)
-
-```sql
-UPDATE BASE_NUEVA.cmp_config n JOIN BASE_ACTUAL.cmp_config o ON o.clave = n.clave
-   SET n.valor = o.valor WHERE n.clave = 'correo_dominios_permitidos';
-```
-
-Si en la pantalla se cambiaron *Reglas de inventario* (días de alerta, texto de la responsiva), capturarlas de nuevo.
-
-## 5. Pantalla y revisión
+## 3. Pantalla y revisión
 
 ```bash
 php artisan dga:diagnostico
@@ -54,10 +41,9 @@ php artisan dga:diagnostico
 npm ci && npx quasar build -m pwa        # con la misma VITE_API_URL que ya usan
 ```
 
-Los usuarios cierran sesión y vuelven a entrar.
+Los usuarios cierran sesión y vuelven a entrar (mismas contraseñas). En la pantalla: Directorio y Ubicaciones con los datos de siempre; los dos inventarios vacíos.
 
-## Orden de carga (lo hace el negocio, en la pantalla)
+## Carga real (la hace el negocio, en la pantalla)
 
 1. **Ubicaciones:** dar de alta las sucursales que falten y dar de baja las que ya no existan.
-2. **Directorio → Importar CSV:** personas (columnas obligatorias `nombre` y `correo`); asignar su rol de proceso a Soporte y a Mantenimiento.
-3. **Cargar inventario (Excel/CSV)** en Sistemas y en Mantenimiento, cada uno con su cuenta.
+2. **Cargar inventario (Excel/CSV)** en Sistemas y en Mantenimiento, cada uno con su cuenta.
