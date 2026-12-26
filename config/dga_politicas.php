@@ -57,8 +57,9 @@ return [
         // Domain/Inventario/UbicacionesGuard. Lee cualquiera (también sin sesión: el formulario público de solicitudes elige sucursal).
         'inv_ubicaciones' => [
             'select' => [['roles' => ['anon', '*']]],
-            'insert' => [['roles' => ['admin', 'capturista', 'mantenimiento']]],
-            'update' => [['roles' => ['admin', 'capturista', 'mantenimiento']]],
+            // Talento abre y cierra sucursales (igual que el alta y baja de personal); el inventario sigue siendo de solo lectura para él.
+            'insert' => [['roles' => ['admin', 'capturista', 'mantenimiento', 'talento']]],
+            'update' => [['roles' => ['admin', 'capturista', 'mantenimiento', 'talento']]],
         ],
         'inv_familias' => [
             'select' => [['roles' => ['anon', '*']]],

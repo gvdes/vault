@@ -49,19 +49,21 @@ export async function correr() {
     const base = total()
 
     // ------------------------------------------------------------------------------------------------------------------ permisos
-    t.grupo('permisos: escriben admin, capturista y mantenimiento; leen todos')
+    t.grupo('permisos: escriben admin, capturista, mantenimiento y talento; leen todos')
     const alta = (id, extra = {}) => ({ id, nombre: 'Sitio ' + id, tipo: 'sucursal', ...extra })
     t.estado(await adm.post('inv_ubicaciones', alta('s-adm')), 201, 'admin da de alta un sitio')
     t.estado(await cap.post('inv_ubicaciones', alta('s-cap')), 201, 'capturista (TI) da de alta un sitio')
     t.estado(await mtt.post('inv_ubicaciones', alta('s-mtt')), 201, 'mantenimiento da de alta un sitio')
-    for (const rol of ['talento', 'adquisiciones', 'finanzas', 'tesoreria', 'cuentas_por_pagar', 'solicitante']) {
+    t.estado(await env.api('talento').post('inv_ubicaciones', alta('s-tal')), 201, 'talento abre una sucursal')
+    t.estado(await env.api('talento').patch('inv_ubicaciones', 'id=eq.s-tal', { activo: false, motivo_baja: 'Cierre' }), 200, 'talento la da de baja con motivo')
+    for (const rol of ['adquisiciones', 'finanzas', 'tesoreria', 'cuentas_por_pagar', 'solicitante']) {
       t.estado(await env.api(rol).post('inv_ubicaciones', alta('s-' + rol)), 403, `${rol} NO da de alta ubicaciones (403)`)
       t.estado(await env.api(rol).patch('inv_ubicaciones', 'id=eq.s-adm', { notas: 'no' }), 403, `${rol} NO modifica ubicaciones (403)`)
     }
     t.estado(await env.anon.post('inv_ubicaciones', alta('s-anon')), 401, 'anónimo NO da de alta (401)')
     t.estado(await env.anon.get('inv_ubicaciones', 'id=eq.s-adm'), 200, 'cualquiera lee (también sin sesión: el formulario público elige sucursal)')
     t.estado(await env.api('solicitante').get('inv_ubicaciones', 'id=eq.s-adm'), 200, 'solicitante lee')
-    t.igual(total(), base + 3, 'solo quedaron las 3 altas permitidas')
+    t.igual(total(), base + 4, 'solo quedaron las 4 altas permitidas')
     t.estado(await cap.patch('inv_ubicaciones', 'id=eq.s-adm', { notas: 'nota del custodio de TI' }), 200, 'capturista edita notas')
     t.estado(await mtt.patch('inv_ubicaciones', 'id=eq.s-cap', { codigo: 'SUC-01', orden: 3 }), 200, 'mantenimiento edita código y orden')
     t.ok(fila('s-cap').codigo === 'SUC-01' && fila('s-cap').orden === '3', 'quedaron guardados')
@@ -76,7 +78,7 @@ export async function correr() {
     await err(cap.post('inv_ubicaciones', { id: 'r-6', nombre: 'Tipo raro', tipo: 'galaxia' }), 'tipo desconocido', 'tipo de ubicación no válido')
     await err(cap.post('inv_ubicaciones', { id: 'r-7', nombre: 'Huérfana', tipo: 'piso', padre_id: 'no-existe' }), 'padre inexistente', 'padre no existe')
     await err(cap.post('inv_ubicaciones', { id: 'r-8', nombre: '   ', tipo: 'sucursal' }), 'nombre vacío', 'nombre de la ubicación es obligatorio')
-    t.igual(total(), base + 3, 'ningún rechazo dejó fila')
+    t.igual(total(), base + 4, 'ningún rechazo dejó fila')
     for (const [id, tipo] of [['h-piso', 'piso'], ['h-area', 'area'], ['h-bodega', 'bodega'], ['h-sala', 'sala'], ['h-anaquel', 'anaquel'], ['h-otro', 'otro']]) {
       t.estado(await cap.post('inv_ubicaciones', { id, nombre: 'Hijo ' + tipo, tipo, padre_id: 's-adm' }), 201, `hijo de tipo ${tipo} bajo un sitio`)
     }

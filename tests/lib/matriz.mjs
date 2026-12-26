@@ -79,6 +79,7 @@ export function generarMatriz() {
   // (m103: t36); (c) Talento da seguimiento al cobro de las bajas con adeudo: update de inv_cargos_perdida SOLO de las columnas de resolución (condicional por
   // columna: se prueba en t37).
   for (const cmd of ['insert', 'update']) { tablas.cmp_participantes.cmds[cmd].mantenimiento = 'permitir'; tablas.inv_ubicaciones.cmds[cmd].mantenimiento = 'permitir' }
+  for (const cmd of ['insert', 'update']) tablas.inv_ubicaciones.cmds[cmd].talento = 'permitir' // (d) Talento abre y cierra sucursales
   tablas.inv_cargos_perdida.cmds.update.talento = 'condicional'
   // tabla nueva del catálogo de proveedores
   const cmds = {}

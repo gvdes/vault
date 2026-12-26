@@ -6,7 +6,7 @@
 -- Qué hace: instala SOLO los triggers (PARTE B) sobre una base que ya tiene el esquema (install_sin_triggers.sql o artisan migrate).
 -- Requiere el permiso TRIGGER y, con el registro binario activo, SUPER o log_bin_trust_function_creators=1 (error 1419 si falta).
 --
--- Migraciones de la PARTE A (esquema y semillas): m001_esquema, m002_auth_y_soporte, m003_semillas, m005_limite_tasa, m101_inventario_auditoria_foto, m102_texto_largo, m202_compras_proveedores, m204_compras_compra_menor, m205_compras_tres_cotizaciones, m103_inv_ubicaciones_arbol, m104_inv_responsable_directorio, m105_inv_cargos_perdida_cobro
+-- Migraciones de la PARTE A (esquema y semillas): m001_esquema, m002_auth_y_soporte, m003_semillas, m005_limite_tasa, m101_inventario_auditoria_foto, m102_texto_largo, m202_compras_proveedores, m204_compras_compra_menor, m205_compras_tres_cotizaciones, m103_inv_ubicaciones_arbol, m104_inv_responsable_directorio, m105_inv_cargos_perdida_cobro, m106_inv_tipo_articulo
 -- Migraciones de la PARTE B (triggers opcionales): m004_triggers, m201_compras_triggers, m203_compras_proveedores_triggers
 --
 -- Antes de importar: cree la base de datos vacía en hPanel y SELECCIÓNELA en phpMyAdmin (este archivo no contiene CREATE DATABASE ni USE).

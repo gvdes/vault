@@ -71,6 +71,7 @@ final class TrasladarMaterial
                 'id' => $destId,
                 'familia_id' => $src['familia_id'],
                 'nombre' => $src['nombre'],
+                'tipo_articulo' => $src['tipo_articulo'] ?? null,
                 'marca' => $src['marca'],
                 'descripcion' => $src['descripcion'],
                 'unidad_medida' => $src['unidad_medida'],

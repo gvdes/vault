@@ -7,7 +7,7 @@
 -- La API sigue protegiendo todo (nada se borra desde la aplicación). Los triggers se pueden instalar después con
 -- install_solo_triggers.sql, o con `php artisan dga:triggers` (por SSH o cron) cuando el hosting los permita.
 --
--- Migraciones de la PARTE A (esquema y semillas): m001_esquema, m002_auth_y_soporte, m003_semillas, m005_limite_tasa, m101_inventario_auditoria_foto, m102_texto_largo, m202_compras_proveedores, m204_compras_compra_menor, m205_compras_tres_cotizaciones, m103_inv_ubicaciones_arbol, m104_inv_responsable_directorio, m105_inv_cargos_perdida_cobro
+-- Migraciones de la PARTE A (esquema y semillas): m001_esquema, m002_auth_y_soporte, m003_semillas, m005_limite_tasa, m101_inventario_auditoria_foto, m102_texto_largo, m202_compras_proveedores, m204_compras_compra_menor, m205_compras_tres_cotizaciones, m103_inv_ubicaciones_arbol, m104_inv_responsable_directorio, m105_inv_cargos_perdida_cobro, m106_inv_tipo_articulo
 -- Migraciones de la PARTE B (triggers opcionales): m004_triggers, m201_compras_triggers, m203_compras_proveedores_triggers
 --
 -- Antes de importar: cree la base de datos vacía en hPanel y SELECCIÓNELA en phpMyAdmin (este archivo no contiene CREATE DATABASE ni USE).
@@ -1231,6 +1231,17 @@ INSERT INTO `cmp_config` (`clave`, `valor`, `descripcion`) VALUES
 ON DUPLICATE KEY UPDATE `clave` = `clave`;
 
 -- ======================================================================================================================
+-- Migración m106_inv_tipo_articulo.sql
+-- ======================================================================================================================
+-- m106: «Tipo» de artículo en Mantenimiento (Taladro, Caladora, Escalera, Cable…), un nivel debajo de la familia. Texto libre y opcional
+-- (la pantalla sugiere una lista y deduce el tipo del nombre). Va en las dos tablas: herramienta/equipo se llevan por pieza (inv_equipos) y
+-- refacción/material/consumible por cantidad (inv_materiales). No es dato de compra: lo pueden poner y corregir quienes operan el inventario.
+-- Subconjunto común MySQL 8.0 / MariaDB 10.6. Los ALTER no son re-ejecutables: los controla la tabla `migrations` de Laravel (o el instalador SQL).
+
+ALTER TABLE `inv_equipos` ADD COLUMN `tipo_articulo` VARCHAR(80) NULL DEFAULT NULL;
+ALTER TABLE `inv_materiales` ADD COLUMN `tipo_articulo` VARCHAR(80) NULL DEFAULT NULL;
+
+-- ======================================================================================================================
 -- Registro de lo aplicado en la tabla `migrations` de Laravel (igual que lo hace php artisan migrate; no duplica)
 -- ======================================================================================================================
 INSERT INTO `migrations` (`migration`, `batch`)
@@ -1245,7 +1256,8 @@ SELECT `v`.`m`, 1 FROM (SELECT '2026_10_01_000001_m001_esquema' AS `m`
   UNION ALL SELECT '2026_10_01_000012_m205_compras_tres_cotizaciones' AS `m`
   UNION ALL SELECT '2026_10_01_000013_m103_inv_ubicaciones_arbol' AS `m`
   UNION ALL SELECT '2026_10_01_000014_m104_inv_responsable_directorio' AS `m`
-  UNION ALL SELECT '2026_10_01_000015_m105_inv_cargos_perdida_cobro' AS `m`) AS `v`
+  UNION ALL SELECT '2026_10_01_000015_m105_inv_cargos_perdida_cobro' AS `m`
+  UNION ALL SELECT '2026_10_01_000016_m106_inv_tipo_articulo' AS `m`) AS `v`
 WHERE NOT EXISTS (SELECT 1 FROM `migrations` AS `x` WHERE `x`.`migration` = `v`.`m`);
 
 -- ======================================================================================================================
